@@ -1,0 +1,44 @@
+{
+  "name": "vibe-motion-reviewer-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Remotion 成片审阅工作台：逐帧、点选元素、把意见钉到帧+元素+源码位置",
+  "bin": {
+    "vibe-review": "./bin/vibe-review.mjs"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
+    "start": "node bin/vibe-review.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/unit/*.test.ts\" \"test/integration/*.test.ts\" \"test/e2e/*.test.ts\"",
+    "test:unit": "node --test \"test/unit/*.test.ts\"",
+    "test:integration": "node --test \"test/integration/*.test.ts\"",
+    "test:e2e": "node --test \"test/e2e/*.test.ts\"",
+    "prepack": "npm run build"
+  },
+  "files": [
+    "bin",
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "dependencies": {
+    "@babel/parser": "7.24.1",
+    "@remotion/bundler": "4.0.544",
+    "@remotion/player": "4.0.544",
+    "@remotion/renderer": "4.0.544",
+    "esbuild": "0.28.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.544"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "playwright": "1.65.1",
+    "typescript": "5.9.3"
+  }
+}

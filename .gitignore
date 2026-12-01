@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+*.tgz
+
+# 工作台运行时文件
+**/review/.server.lock
+**/review/.feedback.lock
+**/review/.feedback.*.tmp
+
+# 本机工具生成的文件
+.DS_Store
+*.log
