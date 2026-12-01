@@ -26,15 +26,18 @@ const EXAMPLE = path.join(REPO, 'examples/review-animation');
 const TIMELINE_SRC = path.join(EXAMPLE, 'timeline.json');
 
 const COMP = 'ReviewDemo-16x9';
-const TOTAL = 600;
+/** 示例总帧数（A1 90 + A2 300）。第二幕为 [90, 390)。 */
+const TOTAL = 390;
+/** 第二幕起始帧：齿轮旋转按幕内帧号计算。 */
+const ACT2_START = 90;
 
 /** 第二幕几何（与 examples/review-animation/src/Act2.tsx 一致）。 */
 const GEAR = {cx: 760, cy: 540, discR: 196, strokeW: 10, toothOuterR: 224, toothInnerR: 184};
 const GAUGE = {cx: 1360, cy: 420, rimR: 168, strokeW: 3};
 
-/** 齿轮第 frame 帧的旋转角（第二幕从 300 帧起算，每帧 0.8°）。 */
+/** 齿轮第 frame 帧的旋转角（第二幕从 90 帧起算，每帧 0.8°）。 */
 function gearRotation(frame: number): number {
-  return ((frame - 300) / 30) * 24;
+  return ((frame - ACT2_START) / 30) * 24;
 }
 
 /** 极坐标 → 合成坐标（0° 指向正上方，顺时针）。 */
@@ -114,10 +117,10 @@ async function settleStage(): Promise<void> {
 // ---------------------------------------------------------------- 1. 描边可点中
 
 test('第二幕：表盘外圈描边（fill:none）在多个角度都能点中', async () => {
-  await gotoFrame(450);
+  await gotoFrame(240);
   await enablePicking(e.page);
 
-  // 避开刻度线（刻度在 -120°..120° 每 10°，帧 450 时指针指正上方）：
+  // 避开刻度线（刻度在 -120°..120° 每 10°，帧 240 时指针指正上方）：
   // 45° / 180° / 315° 都落在纯描边带上。
   for (const deg of [45, 180, 315]) {
     const p = polar(GAUGE.cx, GAUGE.cy, GAUGE.rimR, deg);
@@ -132,7 +135,7 @@ test('第二幕：表盘外圈描边（fill:none）在多个角度都能点中',
 });
 
 test('第二幕：齿轮外缘描边（两齿之间）可点中', async () => {
-  const frame = 450;
+  const frame = 240;
   await gotoFrame(frame);
   await enablePicking(e.page);
 
@@ -148,7 +151,7 @@ test('第二幕：齿轮外缘描边（两齿之间）可点中', async () => {
 });
 
 test('第二幕：齿尖（两个不同的齿）可点中', async () => {
-  const frame = 450;
+  const frame = 240;
   await gotoFrame(frame);
   await enablePicking(e.page);
 
@@ -167,12 +170,12 @@ test('第二幕：齿尖（两个不同的齿）可点中', async () => {
 // ---------------------------------------------------------------- 2. 不同帧 / 不同缩放
 
 test('第二幕：换帧后（齿轮转 56°）外缘与齿尖仍按新角度可点中', async () => {
-  const frame = 520;
+  const frame = 310;
   await gotoFrame(frame);
   await enablePicking(e.page);
 
   const rot = gearRotation(frame);
-  assert.notEqual(rot % 360, gearRotation(450) % 360, '两帧齿轮角度应不同');
+  assert.notEqual(rot % 360, gearRotation(240) % 360, '两帧齿轮角度应不同');
 
   const rim = polar(GEAR.cx, GEAR.cy, GEAR.discR, rot + 11.25);
   const rimFp = await pickAt(rim.x, rim.y);
@@ -188,7 +191,7 @@ test('第二幕：换帧后（齿轮转 56°）外缘与齿尖仍按新角度可
 });
 
 test('第二幕：缩小舞台后（视口 1100×760）描边与齿尖仍可点中', async () => {
-  const frame = 450;
+  const frame = 240;
   await gotoFrame(frame);
   await e.page.setViewportSize({width: 1100, height: 760});
   await settleStage();
@@ -217,7 +220,7 @@ test('第二幕：缩小舞台后（视口 1100×760）描边与齿尖仍可点�
 // ---------------------------------------------------------------- 3. 空心/空白不误选
 
 test('第二幕：表盘内部空心处不误选外圈（明确拒绝，不是选到圆边）', async () => {
-  await gotoFrame(450);
+  await gotoFrame(240);
   await enablePicking(e.page);
 
   // 半径 100 处：在描边（168±1.5）内侧，画面上是背景网格，没有任何元素。
@@ -234,7 +237,7 @@ test('第二幕：表盘内部空心处不误选外圈（明确拒绝，不是�
 });
 
 test('第二幕：两齿之间的外圈空白不误选齿轮', async () => {
-  const frame = 450;
+  const frame = 240;
   await gotoFrame(frame);
   await enablePicking(e.page);
 
@@ -248,7 +251,7 @@ test('第二幕：两齿之间的外圈空白不误选齿轮', async () => {
 // ---------------------------------------------------------------- 4. 原有目标不回退
 
 test('第二幕：齿轮中心仍可点中（act2-gear，实心轴）', async () => {
-  await gotoFrame(450);
+  await gotoFrame(240);
   await enablePicking(e.page);
 
   const fp = await pickAt(GEAR.cx, GEAR.cy);
@@ -258,27 +261,27 @@ test('第二幕：齿轮中心仍可点中（act2-gear，实心轴）', async ()
   assert.equal(fp.attributes?.fill, '#ffd489');
 });
 
-test('第二幕：指针在帧 450 可点中；换到帧 520 同一坐标不再命中（确实随帧扫动）', async () => {
-  await gotoFrame(450);
+test('第二幕：指针在帧 240 可点中；换到帧 310 同一坐标不再命中（确实随帧扫动）', async () => {
+  await gotoFrame(240);
   await enablePicking(e.page);
 
-  // 帧 450 指针指正上方，指针 rect 覆盖 (1360, 349)。
+  // 帧 240 指针指正上方（第二幕第 150 帧，扫动中位），指针 rect 覆盖 (1360, 349)。
   const fp = await pickAt(1360, 349);
-  assert.ok(fp, '帧 450 指针未命中');
+  assert.ok(fp, '帧 240 指针未命中');
   assert.equal(fp.tagName, 'rect');
   assert.equal(fp.dataReviewId, 'act2-needle');
 
-  await gotoFrame(520);
+  await gotoFrame(310);
   await enablePicking(e.page);
   const moved = await pickAt(1360, 349);
   assert.ok(
     !moved || moved.dataReviewId !== 'act2-needle',
-    '帧 520 指针已扫走，同一坐标却仍命中指针：指针没有随帧移动',
+    '帧 310 指针已扫走，同一坐标却仍命中指针：指针没有随帧移动',
   );
 });
 
 test('第二幕：全屏背景仍不产生元素指纹（负向用例保留）', async () => {
-  await gotoFrame(450);
+  await gotoFrame(240);
   await enablePicking(e.page);
 
   const fp = await pickAt(960, 1000);

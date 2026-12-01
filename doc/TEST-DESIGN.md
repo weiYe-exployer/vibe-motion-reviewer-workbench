@@ -56,7 +56,7 @@ URL 编码穿越、浮点舍入、空输入。
 | --- | --- | --- |
 | 集成 | `test/fixtures/mini` | 1 合成 `Mini-16x9`，1920×1080×90f |
 | E2E | `test/fixtures/e2e` | 3 合成；主合成 `Rich-16x9` 1280×720×300f，含 SVG / `<text>`+`<tspan>` / `<Img>` / 全屏背景 / 透明叠层 / `data-review-id` |
-| 手工验收 | `examples/review-animation` | 1 合成 `ReviewDemo-16x9`，1920×1080×600f，两幕各 300 帧。**已纳入 `npm test`**（`example-review.test.ts` 真实 CLI 验收），仍可手工启动看效果 |
+| 手工验收 | `examples/review-animation` | 1 合成 `ReviewDemo-16x9`，1920×1080×390f，第一幕 90 帧、第二幕 300 帧。**已纳入 `npm test`**（`example-review.test.ts` 真实 CLI 验收），仍可手工启动看效果 |
 
 **以下为历史记录**：本文件早期版本以外部项目 `../project/how-we-see` 为只读夹具，已知事实（保留供对照，**不再作为测试前提**）：
 

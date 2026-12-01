@@ -5,11 +5,15 @@
  */
 
 import type {
+  AgentReceipt,
   ElementFingerprint,
   FrameAnchor,
+  FrozenSnapshot,
+  HandoffRecord,
   JsxAnchor,
   JsxAnchorInput,
   JsxAnchorInstance,
+  LedgerEvent,
   Note,
   NoteCategory,
   NoteInput,
@@ -24,6 +28,24 @@ export const NOTE_STATUSES: readonly NoteStatus[] = [
   'fixed',
   'verified',
   'rejected',
+  'withdrawn',
+  'superseded',
+];
+
+/** v1 基线状态（旧文件兼容用）。 */
+export const LEGACY_NOTE_STATUSES: readonly NoteStatus[] = [
+  'open',
+  'fixed',
+  'verified',
+  'rejected',
+];
+
+/** 终态：不再发生任何状态转换（R6-LEDGER-02/05）。 */
+export const TERMINAL_NOTE_STATUSES: readonly NoteStatus[] = [
+  'verified',
+  'rejected',
+  'withdrawn',
+  'superseded',
 ];
 
 export const NOTE_CATEGORIES: readonly NoteCategory[] = [
@@ -38,15 +60,45 @@ export const NOTE_CATEGORIES: readonly NoteCategory[] = [
 export const NOTE_SEVERITIES: readonly NoteSeverity[] = ['blocker', 'normal', 'nit'];
 
 /**
+ * 客户端**不得**提交的台账字段（服务端生成，§16.2）。
+ *
+ * 静默忽略会让调用方误以为生效，因此显式 400。真正的未知字段仍按 v1 忽略。
+ */
+export const CLIENT_FORBIDDEN_FIELDS = [
+  'handoff',
+  'history',
+  'frozen',
+  'supersededBy',
+  'supersedes',
+  'withdrawnAt',
+  'revision',
+  'createdAt',
+  'updatedAt',
+  'verifiedAt',
+  'agentReceipt',
+] as const;
+
+export function findForbiddenClientFields(v: unknown): string[] {
+  if (!isRecord(v)) return [];
+  return CLIENT_FORBIDDEN_FIELDS.filter((key) => key in v);
+}
+
+/**
  * 状态机（按 REQUIREMENTS R6.4 逐字收紧，补充 2 §7 裁决）：
  * `open → fixed → verified | rejected`，保留 `fixed → rejected`；
- * `verified` / `rejected` 为终态，不回退。删除不受状态限制（不在此表内）。
+ * `verified` / `rejected` 为终态，不回退。
+ *
+ * v0.2.0（R6-LEDGER）：`withdrawn` / `superseded` 同为终态。它们**不**由普通
+ * `POST /api/feedback` 状态流转进入，而是由独立的交接/替代/撤回端点写入，
+ * 因此这里保持「无出边、无入边」。删除不在此表内（见 `canDeleteNote`）。
  */
 export const STATUS_TRANSITIONS: Readonly<Record<NoteStatus, readonly NoteStatus[]>> = {
   open: ['fixed'],
   fixed: ['verified', 'rejected'],
   verified: [],
   rejected: [],
+  withdrawn: [],
+  superseded: [],
 };
 
 export type ValidationIssue = {path: string; message: string};
@@ -319,27 +371,70 @@ export function validateJsxAnchor(v: unknown): ValidationResult<JsxAnchor> {
     });
   }
 
+  // 结构键（v0.2.0，可选）：只由服务端从可信 manifest 填充；
+  // 缺失保持缺失（旧锚点字节语义不变），存在则必须是 64 位小写十六进制。
+  // `sameScopeCandidates` 是创建时的候选数快照，必须是非负安全整数。
+  const structural: {
+    contentKey?: string;
+    contextKey?: string;
+    scopeKey?: string;
+    sameScopeCandidates?: number;
+    stableId?: string;
+  } = {};
+  for (const key of ['contentKey', 'contextKey', 'scopeKey'] as const) {
+    if (!(key in v) || v[key] === undefined) continue;
+    const value = v[key];
+    if (typeof value !== 'string' || !/^[0-9a-f]{64}$/.test(value)) {
+      issues.push({
+        path: `fingerprint.jsxAnchor.${key}`,
+        message: '必须是 64 位小写十六进制 sha256',
+      });
+    } else structural[key] = value;
+  }
+  if ('stableId' in v && v.stableId !== undefined) {
+    if (typeof v.stableId !== 'string' || v.stableId.length === 0) {
+      issues.push({
+        path: 'fingerprint.jsxAnchor.stableId',
+        message: '必须是非空字符串',
+      });
+    } else structural.stableId = v.stableId;
+  }
+  if ('sameScopeCandidates' in v && v.sameScopeCandidates !== undefined) {
+    const n = v.sameScopeCandidates;
+    if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) {
+      issues.push({
+        path: 'fingerprint.jsxAnchor.sameScopeCandidates',
+        message: '必须是非负安全整数',
+      });
+    } else structural.sameScopeCandidates = n;
+  }
+
   if (issues.length > 0) return {ok: false, issues};
-  return {
-    ok: true,
-    value: {
-      definitionId: definitionId as string,
-      file: file as string,
-      tagName: tagName as string,
-      start: {
-        line: (v.start as Record<string, number>).line,
-        column: (v.start as Record<string, number>).column,
-      },
-      end: {
-        line: (v.end as Record<string, number>).line,
-        column: (v.end as Record<string, number>).column,
-      },
-      sourceSha256: sourceSha256 as string,
-      instance,
-      instanceRisk: instanceRisk as 'none' | 'reorder',
-      precision: precision as 'element' | 'container',
+  const value: JsxAnchor = {
+    definitionId: definitionId as string,
+    file: file as string,
+    tagName: tagName as string,
+    start: {
+      line: (v.start as Record<string, number>).line,
+      column: (v.start as Record<string, number>).column,
     },
+    end: {
+      line: (v.end as Record<string, number>).line,
+      column: (v.end as Record<string, number>).column,
+    },
+    sourceSha256: sourceSha256 as string,
+    instance,
+    instanceRisk: instanceRisk as 'none' | 'reorder',
+    precision: precision as 'element' | 'container',
   };
+  if (structural.contentKey !== undefined) value.contentKey = structural.contentKey;
+  if (structural.contextKey !== undefined) value.contextKey = structural.contextKey;
+  if (structural.scopeKey !== undefined) value.scopeKey = structural.scopeKey;
+  if (structural.sameScopeCandidates !== undefined) {
+    value.sameScopeCandidates = structural.sameScopeCandidates;
+  }
+  if (structural.stableId !== undefined) value.stableId = structural.stableId;
+  return {ok: true, value};
 }
 
 function validateJsxInstance(v: unknown): ValidationResult<JsxAnchorInstance> {
@@ -423,6 +518,20 @@ export function validateNoteInput(v: unknown): ValidationResult<NoteInput> {
     issues.push({path: 'agentReply', message: '必须是字符串或 null'});
   }
 
+  const recurrenceOf = v.recurrenceOf;
+  if (recurrenceOf !== undefined && recurrenceOf !== null) {
+    if (typeof recurrenceOf !== 'string' || recurrenceOf.length === 0) {
+      issues.push({path: 'recurrenceOf', message: '必须是非空字符串或 null'});
+    }
+  }
+
+  const expectedRevision = v.expectedRevision;
+  if (expectedRevision !== undefined) {
+    if (!isNonNegativeInt(expectedRevision) || !Number.isSafeInteger(expectedRevision)) {
+      issues.push({path: 'expectedRevision', message: '必须是非负安全整数'});
+    }
+  }
+
   // 客户端只提交定义引用；文件/范围/哈希由服务端按 manifest 解析。
   let jsxAnchorInput: JsxAnchorInput | null = null;
   if (v.jsxAnchorInput !== undefined && v.jsxAnchorInput !== null) {
@@ -445,6 +554,12 @@ export function validateNoteInput(v: unknown): ValidationResult<NoteInput> {
   if (isNoteStatus(status)) value.status = status;
   if (agentReply === null || typeof agentReply === 'string') {
     value.agentReply = agentReply;
+  }
+  if (recurrenceOf === null || typeof recurrenceOf === 'string') {
+    value.recurrenceOf = recurrenceOf;
+  }
+  if (isNonNegativeInt(expectedRevision) && Number.isSafeInteger(expectedRevision)) {
+    value.expectedRevision = expectedRevision;
   }
   if (jsxAnchorInput) value.jsxAnchorInput = jsxAnchorInput;
   return {ok: true, value};
@@ -550,23 +665,267 @@ export function validateNote(v: unknown): ValidationResult<Note> {
     });
   }
 
+  // ---- 台账字段（全部可选；旧 note 缺省即不写键，保持字节语义）----
+  let revision: number | undefined;
+  if ('revision' in v && v.revision !== undefined) {
+    if (!isNonNegativeInt(v.revision)) {
+      issues.push({path: 'revision', message: '必须是非负整数'});
+    } else revision = v.revision;
+  }
+
+  let handoff: HandoffRecord | null | undefined;
+  if ('handoff' in v && v.handoff !== undefined) {
+    if (v.handoff === null) handoff = null;
+    else {
+      const h = validateHandoffRecord(v.handoff);
+      if (!h.ok) issues.push(...h.issues);
+      else handoff = h.value;
+    }
+  }
+
+  let history: LedgerEvent[] | undefined;
+  if ('history' in v && v.history !== undefined) {
+    if (!Array.isArray(v.history)) {
+      issues.push({path: 'history', message: '必须是数组'});
+    } else {
+      const events: LedgerEvent[] = [];
+      v.history.forEach((item, index) => {
+        const e = validateLedgerEvent(item, `history[${index}]`);
+        if (!e.ok) issues.push(...e.issues);
+        else events.push(e.value);
+      });
+      history = events;
+    }
+  }
+
+  const supersededBy = optionalIdField(v, 'supersededBy', issues);
+  const supersedes = optionalIdField(v, 'supersedes', issues);
+  const withdrawnAt = optionalTimeField(v, 'withdrawnAt', issues);
+  const recurrenceOf = optionalIdField(v, 'recurrenceOf', issues);
+
+  let frozen: FrozenSnapshot | null | undefined;
+  if ('frozen' in v && v.frozen !== undefined) {
+    if (v.frozen === null) frozen = null;
+    else {
+      const f = validateFrozenSnapshot(v.frozen);
+      if (!f.ok) issues.push(...f.issues);
+      else frozen = f.value;
+    }
+  }
+
+  // Agent 完成回执（可选；三态保真，与 handoff / frozen 一致）。
+  let agentReceipt: AgentReceipt | null | undefined;
+  if ('agentReceipt' in v && v.agentReceipt !== undefined) {
+    if (v.agentReceipt === null) agentReceipt = null;
+    else {
+      const r = validateAgentReceipt(v.agentReceipt);
+      if (!r.ok) issues.push(...r.issues);
+      else agentReceipt = r.value;
+    }
+  }
+
   if (issues.length > 0) return {ok: false, issues};
 
+  const value: Note = {
+    id: id as string,
+    status: status as NoteStatus,
+    createdAt: v.createdAt as string,
+    updatedAt: v.updatedAt as string,
+    compositionId: compositionId as string,
+    frameAnchor: (anchor as {ok: true; value: FrameAnchor}).value,
+    fingerprint,
+    category: v.category as NoteCategory,
+    text: v.text as string,
+    severity: v.severity as NoteSeverity,
+    agentReply: agentReply as string | null,
+    verifiedAt: verifiedAt as string | null,
+  };
+  if (revision !== undefined) value.revision = revision;
+  if (handoff !== undefined) value.handoff = handoff;
+  if (history !== undefined) value.history = history;
+  if (supersededBy !== undefined) value.supersededBy = supersededBy;
+  if (supersedes !== undefined) value.supersedes = supersedes;
+  if (withdrawnAt !== undefined) value.withdrawnAt = withdrawnAt;
+  if (recurrenceOf !== undefined) value.recurrenceOf = recurrenceOf;
+  if (frozen !== undefined) value.frozen = frozen;
+  if (agentReceipt !== undefined) value.agentReceipt = agentReceipt;
+
+  // 未知字段（更高版本写入）：原样保留回写，避免版本回退丢字段（§18 / L07-06）。
+  for (const [key, extra] of Object.entries(v)) {
+    if (key in value) continue;
+    (value as Record<string, unknown>)[key] = extra;
+  }
+  return {ok: true, value};
+}
+
+/** 可选的非空字符串 ID 字段：缺失/undefined → undefined；null → null。 */
+function optionalIdField(
+  v: Record<string, unknown>,
+  key: string,
+  issues: ValidationIssue[],
+): string | null | undefined {
+  if (!(key in v) || v[key] === undefined) return undefined;
+  if (v[key] === null) return null;
+  if (typeof v[key] !== 'string' || (v[key] as string).length === 0) {
+    issues.push({path: key, message: '必须是非空字符串或 null'});
+    return undefined;
+  }
+  return v[key] as string;
+}
+
+/** 可选的可解析时间字段：缺失/undefined → undefined；null → null。 */
+function optionalTimeField(
+  v: Record<string, unknown>,
+  key: string,
+  issues: ValidationIssue[],
+): string | null | undefined {
+  if (!(key in v) || v[key] === undefined) return undefined;
+  if (v[key] === null) return null;
+  if (typeof v[key] !== 'string' || Number.isNaN(Date.parse(v[key] as string))) {
+    issues.push({path: key, message: '必须是可解析的 ISO 8601 字符串或 null'});
+    return undefined;
+  }
+  return v[key] as string;
+}
+
+const HANDOFF_CHANNELS = ['manual', 'copy', 'export'] as const;
+
+export function validateHandoffRecord(v: unknown): ValidationResult<HandoffRecord> {
+  if (!isRecord(v)) return fail('handoff', '必须是对象或 null');
+  const issues: ValidationIssue[] = [];
+  for (const key of ['firstAt', 'lastAt'] as const) {
+    if (typeof v[key] !== 'string' || Number.isNaN(Date.parse(v[key] as string))) {
+      issues.push({path: `handoff.${key}`, message: '必须是可解析的 ISO 8601 字符串'});
+    }
+  }
+  if (!isNonNegativeInt(v.revision)) {
+    issues.push({path: 'handoff.revision', message: '必须是非负整数'});
+  }
+  if (!(HANDOFF_CHANNELS as readonly unknown[]).includes(v.channel)) {
+    issues.push({path: 'handoff.channel', message: `必须是 ${HANDOFF_CHANNELS.join(' / ')} 之一`});
+  }
+  if (issues.length > 0) return {ok: false, issues};
   return {
     ok: true,
     value: {
-      id: id as string,
-      status: status as NoteStatus,
-      createdAt: v.createdAt as string,
-      updatedAt: v.updatedAt as string,
-      compositionId: compositionId as string,
-      frameAnchor: (anchor as {ok: true; value: FrameAnchor}).value,
-      fingerprint,
-      category: v.category as NoteCategory,
+      firstAt: v.firstAt as string,
+      lastAt: v.lastAt as string,
+      revision: v.revision as number,
+      channel: v.channel as HandoffRecord['channel'],
+    },
+  };
+}
+
+/** Agent 完成回执校验（`Note.agentReceipt`，可选字段）。 */
+export function validateAgentReceipt(v: unknown): ValidationResult<AgentReceipt> {
+  if (!isRecord(v)) return fail('agentReceipt', '必须是对象或 null');
+  const issues: ValidationIssue[] = [];
+  if (typeof v.at !== 'string' || Number.isNaN(Date.parse(v.at))) {
+    issues.push({path: 'agentReceipt.at', message: '必须是可解析的 ISO 8601 字符串'});
+  }
+  if (!isNonNegativeInt(v.revision)) {
+    issues.push({path: 'agentReceipt.revision', message: '必须是非负整数'});
+  }
+  if (!isNonNegativeInt(v.fromRevision)) {
+    issues.push({path: 'agentReceipt.fromRevision', message: '必须是非负整数'});
+  }
+  if (typeof v.summary !== 'string' || v.summary.trim().length === 0) {
+    issues.push({path: 'agentReceipt.summary', message: '必须是非空字符串'});
+  }
+  if (v.verification !== null && typeof v.verification !== 'string') {
+    issues.push({path: 'agentReceipt.verification', message: '必须是字符串或 null'});
+  }
+  if (issues.length > 0) return {ok: false, issues};
+  return {
+    ok: true,
+    value: {
+      at: v.at as string,
+      revision: v.revision as number,
+      fromRevision: v.fromRevision as number,
+      summary: v.summary as string,
+      verification: (v.verification ?? null) as string | null,
+    },
+  };
+}
+
+const LEDGER_EVENT_KINDS = [  'created',
+  'edited',
+  'handoff',
+  'status',
+  'relocated',
+  'superseded',
+  'withdrawn',
+  'recurrence',
+] as const;
+
+const LEDGER_EVENT_BY = ['reviewer', 'agent', 'migration'] as const;
+
+export function validateLedgerEvent(v: unknown, base = 'history'): ValidationResult<LedgerEvent> {
+  if (!isRecord(v)) return fail(base, '必须是对象');
+  const issues: ValidationIssue[] = [];
+  if (typeof v.at !== 'string' || Number.isNaN(Date.parse(v.at as string))) {
+    issues.push({path: `${base}.at`, message: '必须是可解析的 ISO 8601 字符串'});
+  }
+  if (!(LEDGER_EVENT_KINDS as readonly unknown[]).includes(v.kind)) {
+    issues.push({path: `${base}.kind`, message: `必须是 ${LEDGER_EVENT_KINDS.join(' / ')} 之一`});
+  }
+  if (!(LEDGER_EVENT_BY as readonly unknown[]).includes(v.by)) {
+    issues.push({path: `${base}.by`, message: `必须是 ${LEDGER_EVENT_BY.join(' / ')} 之一`});
+  }
+  for (const key of ['from', 'to', 'field', 'before', 'after', 'note'] as const) {
+    if (v[key] !== undefined && typeof v[key] !== 'string') {
+      issues.push({path: `${base}.${key}`, message: '必须是字符串'});
+    }
+  }
+  if (issues.length > 0) return {ok: false, issues};
+  const value: LedgerEvent = {
+    at: v.at as string,
+    kind: v.kind as LedgerEvent['kind'],
+    by: v.by as LedgerEvent['by'],
+  };
+  for (const key of ['from', 'to', 'field', 'before', 'after', 'note'] as const) {
+    if (typeof v[key] === 'string') value[key] = v[key] as string;
+  }
+  return {ok: true, value};
+}
+
+export function validateFrozenSnapshot(v: unknown): ValidationResult<FrozenSnapshot> {
+  if (!isRecord(v)) return fail('frozen', '必须是对象或 null');
+  const issues: ValidationIssue[] = [];
+  if (typeof v.at !== 'string' || Number.isNaN(Date.parse(v.at as string))) {
+    issues.push({path: 'frozen.at', message: '必须是可解析的 ISO 8601 字符串'});
+  }
+  if (!isNonNegativeInt(v.revision)) {
+    issues.push({path: 'frozen.revision', message: '必须是非负整数'});
+  }
+  if (typeof v.text !== 'string') {
+    issues.push({path: 'frozen.text', message: '必须是字符串'});
+  }
+  if (!isNoteSeverity(v.severity)) {
+    issues.push({path: 'frozen.severity', message: `必须是 ${NOTE_SEVERITIES.join(' / ')} 之一`});
+  }
+  if (!isNoteCategory(v.category)) {
+    issues.push({path: 'frozen.category', message: `必须是 ${NOTE_CATEGORIES.join(' / ')} 之一`});
+  }
+  const anchor = validateFrameAnchor(v.frameAnchor);
+  if (!anchor.ok) issues.push(...anchor.issues);
+  let fingerprint: ElementFingerprint | null = null;
+  if (v.fingerprint !== null && v.fingerprint !== undefined) {
+    const fp = validateElementFingerprint(v.fingerprint);
+    if (!fp.ok) issues.push(...fp.issues);
+    else fingerprint = fp.value;
+  }
+  if (issues.length > 0) return {ok: false, issues};
+  return {
+    ok: true,
+    value: {
+      at: v.at as string,
+      revision: v.revision as number,
       text: v.text as string,
       severity: v.severity as NoteSeverity,
-      agentReply: agentReply as string | null,
-      verifiedAt: verifiedAt as string | null,
+      category: v.category as NoteCategory,
+      frameAnchor: (anchor as {ok: true; value: FrameAnchor}).value,
+      fingerprint,
     },
   };
 }

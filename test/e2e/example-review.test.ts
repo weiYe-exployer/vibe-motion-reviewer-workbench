@@ -3,7 +3,7 @@
  * 与 `render/pick/notes` 三个夹具用例的区别：
  * - 这里**用真实 CLI**（`bin/vibe-review.mjs`）打开仓库内的示例项目，走用户实际路径；
  * - 时间轴用**仓库里的** `examples/review-animation/timeline.json`（复制到 ~/tmp review-dir，源文件不写）；
- * - 断言两幕的半开区间、锚定边界 299/300、两幕各自随帧变化、跨幕跳转、
+ * - 断言两幕的半开区间、锚定边界 89/90、两幕各自随帧变化、跨幕跳转、
  *   稳定元素点选与源码定位、两幕意见落盘重载、时间轴副本变更后的复核提示。
  *
  * 不访问 how-we-see，不使用其资源或依赖。
@@ -22,15 +22,17 @@ import {
   currentFrame,
   type CliE2E,
 } from './helpers.ts';
-import {userHome, uniqueDir} from '../support/fixtures.ts';
+import {userHome} from '../support/fixtures.ts';
 
 const REPO = path.resolve(import.meta.dirname, '../..');
 const EXAMPLE = path.join(REPO, 'examples/review-animation');
 const TIMELINE_SRC = path.join(EXAMPLE, 'timeline.json');
 
 const COMP = 'ReviewDemo-16x9';
-const TOTAL = 600;
-const ACT1_END = 300;
+/** 示例规格（examples/review-animation/README.md §1、timeline.json）：
+ *  第一幕 [0, 90)，第二幕 [90, 390)，共 390 帧 @30fps。 */
+const ACT1_FRAMES = 90;
+const TOTAL = 390;
 
 /** 示例 README §6 给出的稳定目标（合成坐标）。 */
 const AT = {
@@ -126,55 +128,61 @@ async function saveNote(text: string): Promise<void> {
 
 // ---------------------------------------------------------------- 规格
 
-test('示例：合成规格为 ReviewDemo-16x9 / 1920×1080 / 30fps / 600 帧', async () => {
+test('示例：合成规格为 ReviewDemo-16x9 / 1920×1080 / 30fps / 390 帧', async () => {
   const options = await e.page.$$eval('[data-testid=composition-select] option', (nodes) =>
     nodes.map((n) => ({value: (n as HTMLOptionElement).value, text: n.textContent ?? ''})),
   );
   assert.deepEqual(options.map((o) => o.value), [COMP]);
   assert.match(options[0].text, /1920×1080/);
-  assert.match(options[0].text, /600f/);
+  assert.match(options[0].text, /390f/);
 
   const topbar = (await e.page.textContent('.topbar__readout')) ?? '';
   assert.match(topbar, /30fps/);
-  assert.match(topbar, /\/ 600/);
+  assert.match(topbar, /\/ 390/);
 
   const stage = await e.stage();
   assert.ok(Math.abs(stage.width / stage.height - 16 / 9) < 0.02, '舞台不是 16:9');
 });
 
-test('示例：时间轴两条镜头带各 300 帧（0–300 / 300–600）', async () => {
+test('示例：时间轴两条镜头带为 A1 90 帧、A2 300 帧（0–90 / 90–390）', async () => {
   const shots = await e.page.$$eval('.timeline__shot', (nodes) =>
     nodes.map((n) => ({title: n.getAttribute('title') ?? '', style: n.getAttribute('style') ?? ''})),
   );
   assert.equal(shots.length, 2, `期望两条镜头带，实际 ${shots.length}`);
-  assert.match(shots[0].title, /A1 · 300f/);
-  assert.match(shots[1].title, /A2 · 300f/);
-  assert.match(shots[0].style, /left: 0%/);
-  assert.match(shots[1].style, /left: 50%/);
+  assert.match(shots[0].title, new RegExp(`A1 · ${ACT1_FRAMES}f`));
+  assert.match(shots[1].title, new RegExp(`A2 · ${TOTAL - ACT1_FRAMES}f`));
+
+  // 镜头带按帧比例定位：A1 从 0% 起，A2 从 90/390 ≈ 23.08% 起。
+  const leftOf = (style: string) => Number(/left:\s*([\d.]+)%/.exec(style)?.[1] ?? NaN);
+  assert.equal(leftOf(shots[0].style), 0);
+  assert.ok(
+    Math.abs(leftOf(shots[1].style) - (ACT1_FRAMES / TOTAL) * 100) < 0.5,
+    `A2 起点应在 ${((ACT1_FRAMES / TOTAL) * 100).toFixed(2)}%，实际 ${shots[1].style}`,
+  );
 });
 
 // ---------------------------------------------------------------- 每一幕确实随帧变化
 
-test('示例：第一幕随帧变化（帧 60 与 120 画面不同）', async () => {
+test('示例：第一幕随帧变化（帧 20 与 60 画面不同）', async () => {
+  assert.equal(await gotoFrame(20), 20);
+  const a = await stageHash();
   assert.equal(await gotoFrame(60), 60);
-  const a = await stageHash();
+  const b = await stageHash();
+  assert.notEqual(a, b, '第一幕帧 20 与 60 画面完全相同，说明没有随帧变化');
+});
+
+test('示例：第二幕随帧变化（帧 120 与 180 画面不同）', async () => {
   assert.equal(await gotoFrame(120), 120);
-  const b = await stageHash();
-  assert.notEqual(a, b, '第一幕帧 60 与 120 画面完全相同，说明没有随帧变化');
-});
-
-test('示例：第二幕随帧变化（帧 360 与 420 画面不同）', async () => {
-  assert.equal(await gotoFrame(360), 360);
   const a = await stageHash();
-  assert.equal(await gotoFrame(420), 420);
+  assert.equal(await gotoFrame(180), 180);
   const b = await stageHash();
-  assert.notEqual(a, b, '第二幕帧 360 与 420 画面完全相同');
+  assert.notEqual(a, b, '第二幕帧 120 与 180 画面完全相同');
 });
 
-test('示例：两幕观感不同（帧 150 vs 帧 450）', async () => {
-  assert.equal(await gotoFrame(150), 150);
+test('示例：两幕观感不同（帧 45 vs 帧 240）', async () => {
+  assert.equal(await gotoFrame(45), 45);
   const act1 = await stageHash();
-  assert.equal(await gotoFrame(450), 450);
+  assert.equal(await gotoFrame(240), 240);
   const act2 = await stageHash();
   assert.notEqual(act1, act2, '两幕画面相同，无法确认换幕');
 });
@@ -182,53 +190,56 @@ test('示例：两幕观感不同（帧 150 vs 帧 450）', async () => {
 // ---------------------------------------------------------------- 播放与跨幕跳转
 
 test('示例：播放时帧号递增，跨过幕边界后仍在播放', async () => {
-  assert.equal(await gotoFrame(290), 290);
+  assert.equal(await gotoFrame(80), 80);
   await e.page.click('[data-testid=btn-play]');
   await e.page.waitForTimeout(900);
   const during = await currentFrame(e);
   await e.page.waitForTimeout(900);
   const later = await currentFrame(e);
   await e.page.click('[data-testid=btn-play]');
-  assert.ok(during > 290, `播放未推进：${during}`);
+  assert.ok(during > 80, `播放未推进：${during}`);
   assert.ok(later > during, `播放未持续递增：${during} → ${later}`);
 });
 
-test('示例：跨幕跳转（150 → 450 → 150）帧号与画面都对得上', async () => {
-  assert.equal(await gotoFrame(150), 150);
+test('示例：跨幕跳转（60 → 240 → 60）帧号与画面都对得上', async () => {
+  assert.equal(await gotoFrame(60), 60);
   const act1 = await stageHash();
-  assert.equal(await gotoFrame(450), 450);
+  assert.equal(await gotoFrame(240), 240);
   const act2 = await stageHash();
   assert.notEqual(act1, act2);
 
-  assert.equal(await gotoFrame(150), 150);
+  assert.equal(await gotoFrame(60), 60);
   const back = await stageHash();
   assert.equal(back, act1, '跳回第一幕的同一帧，画面应与之前一致');
 });
 
 // ---------------------------------------------------------------- 锚定边界
 
-test('示例：锚定边界 299 属于 A1、300 属于 A2（半开区间）', async () => {
-  // 299 → A1 / act1 / rel 299
-  assert.equal(await gotoFrame(299), 299);
-  await saveNote('边界 299');
-  // 300 → A2 / act2 / rel 0
-  assert.equal(await gotoFrame(300), 300);
-  await saveNote('边界 300');
+test('示例：锚定边界 89 属于 A1、90 属于 A2（半开区间）', async () => {
+  const lastAct1 = ACT1_FRAMES - 1; // 89
+  const firstAct2 = ACT1_FRAMES; // 90
+
+  // 89 → A1 / act1 / rel 89
+  assert.equal(await gotoFrame(lastAct1), lastAct1);
+  await saveNote(`边界 ${lastAct1}`);
+  // 90 → A2 / act2 / rel 0
+  assert.equal(await gotoFrame(firstAct2), firstAct2);
+  await saveNote(`边界 ${firstAct2}`);
 
   const notes = readNotes(e.reviewDir);
-  const n299 = notes.find((n) => n.text === '边界 299');
-  const n300 = notes.find((n) => n.text === '边界 300');
-  assert.ok(n299 && n300, '边界意见未落盘');
+  const nAct1End = notes.find((n) => n.text === `边界 ${lastAct1}`);
+  const nAct2Start = notes.find((n) => n.text === `边界 ${firstAct2}`);
+  assert.ok(nAct1End && nAct2Start, '边界意见未落盘');
 
-  assert.deepEqual(n299.frameAnchor, {
-    absoluteFrame: 299,
+  assert.deepEqual(nAct1End.frameAnchor, {
+    absoluteFrame: lastAct1,
     shotId: 'A1',
-    shotRelativeFrame: 299,
+    shotRelativeFrame: lastAct1,
     actId: 1,
-    actRelativeFrame: 299,
+    actRelativeFrame: lastAct1,
   });
-  assert.deepEqual(n300.frameAnchor, {
-    absoluteFrame: 300,
+  assert.deepEqual(nAct2Start.frameAnchor, {
+    absoluteFrame: firstAct2,
     shotId: 'A2',
     shotRelativeFrame: 0,
     actId: 2,
@@ -239,7 +250,7 @@ test('示例：锚定边界 299 属于 A1、300 属于 A2（半开区间）', as
 // ---------------------------------------------------------------- 点选 + 源码定位
 
 test('示例：第一幕稳定元素各点一次（信标 circle + data-review-id + 源码定位 Act1.tsx）', async () => {
-  assert.equal(await gotoFrame(150), 150);
+  assert.equal(await gotoFrame(45), 45);
   await enablePicking(e.page);
   await clickAt(e, AT.act1Beacon.x, AT.act1Beacon.y);
   await saveNote('第一幕 信标');
@@ -256,7 +267,7 @@ test('示例：第一幕稳定元素各点一次（信标 circle + data-review-i
 });
 
 test('示例：第二幕稳定元素各点一次（齿轮 + 源码定位 Act2.tsx）', async () => {
-  assert.equal(await gotoFrame(450), 450);
+  assert.equal(await gotoFrame(240), 240);
   await enablePicking(e.page);
   await clickAt(e, AT.act2Gear.x, AT.act2Gear.y);
   await saveNote('第二幕 齿轮');
@@ -289,17 +300,17 @@ test('示例：两幕意见落盘后在 UI 重载仍完整（shot / act / frame 
   assert.match(joined, /第二幕 齿轮/);
   assert.match(joined, /A1/);
   assert.match(joined, /A2/);
-  assert.match(joined, /帧 150/);
-  assert.match(joined, /帧 450/);
+  assert.match(joined, /帧 45/);
+  assert.match(joined, /帧 240/);
 
   // 重新读盘：仍然两条独立 shot/act/frame
   const after = readNotes(e.reviewDir);
   const act1 = after.find((n) => n.text === '第一幕 信标');
   const act2 = after.find((n) => n.text === '第二幕 齿轮');
   assert.equal(act1.frameAnchor.shotId, 'A1');
-  assert.equal(act1.frameAnchor.absoluteFrame, 150);
+  assert.equal(act1.frameAnchor.absoluteFrame, 45);
   assert.equal(act2.frameAnchor.shotId, 'A2');
-  assert.equal(act2.frameAnchor.absoluteFrame, 450);
+  assert.equal(act2.frameAnchor.absoluteFrame, 240);
 });
 
 // ---------------------------------------------------------------- 两幕截图（供人工快速查看）
@@ -310,22 +321,22 @@ test('示例：导出两幕截图到 ~/tmp（绝对路径见断言消息）', as
   await e.page.waitForSelector('[data-composition-width]', {timeout: 30000});
   await e.page.waitForTimeout(1200);
 
-  assert.equal(await gotoFrame(150), 150);
+  assert.equal(await gotoFrame(45), 45);
   await e.page.waitForTimeout(400);
-  const act1Path = path.join(shotsDir, 'act1-frame150.png');
+  const act1Path = path.join(shotsDir, 'act1-frame45.png');
   await e.page.locator('[data-composition-width]').screenshot({path: act1Path});
 
-  assert.equal(await gotoFrame(450), 450);
+  assert.equal(await gotoFrame(240), 240);
   await e.page.waitForTimeout(400);
-  const act2Path = path.join(shotsDir, 'act2-frame450.png');
+  const act2Path = path.join(shotsDir, 'act2-frame240.png');
   await e.page.locator('[data-composition-width]').screenshot({path: act2Path});
 
   for (const p of [act1Path, act2Path]) {
     assert.ok(fs.existsSync(p), `截图未生成：${p}`);
     assert.ok(fs.statSync(p).size > 5000, `截图过小：${p}`);
   }
-  console.log(`[截图] 第一幕 150 帧：${act1Path}`);
-  console.log(`[截图] 第二幕 450 帧：${act2Path}`);
+  console.log(`[截图] 第一幕 45 帧：${act1Path}`);
+  console.log(`[截图] 第二幕 240 帧：${act2Path}`);
 });
 
 // ---------------------------------------------------------------- 时间轴副本变更 → 复核提示
@@ -334,15 +345,15 @@ test('示例：时间轴副本变更后，历史锚点显示「需人工复核�
   const timelinePath = path.join(e.reviewDir, 'timeline.json');
   const original = JSON.parse(fs.readFileSync(timelinePath, 'utf8'));
 
-  // 把 A1 缩短到 100 帧，使第一幕意见（帧 150）越出原镜头
+  // 把 A1 缩短到 30 帧，使第一幕意见（帧 45）越出原镜头（落到新 A2 区间）
   const shrunk = JSON.parse(JSON.stringify(original));
   shrunk.compositions[COMP].shots = [
-    {shotId: 'A1', start: 0, durationInFrames: 100, actId: 1},
-    {shotId: 'A2', start: 100, durationInFrames: 500, actId: 2},
+    {shotId: 'A1', start: 0, durationInFrames: 30, actId: 1},
+    {shotId: 'A2', start: 30, durationInFrames: TOTAL - 30, actId: 2},
   ];
   shrunk.compositions[COMP].acts = [
-    {actId: 1, start: 0, durationInFrames: 100},
-    {actId: 2, start: 100, durationInFrames: 500},
+    {actId: 1, start: 0, durationInFrames: 30},
+    {actId: 2, start: 30, durationInFrames: TOTAL - 30},
   ];
   fs.writeFileSync(timelinePath, JSON.stringify(shrunk, null, 2));
 
@@ -367,15 +378,15 @@ test('示例：时间轴副本变更后，历史锚点显示「需人工复核�
 
   // 原 shotId 与绝对帧必须保留展示（R5.2：不得静默错位）
   const items = (await e.page.textContent('[data-testid=notes-list]')) ?? '';
-  assert.match(items, /帧 150/, '绝对帧未保留');
+  assert.match(items, /帧 45/, '绝对帧未保留');
   assert.match(items, /A1/, '原镜头 ID 未保留');
 
   // 落盘值未被改写
   const notes = readNotes(e.reviewDir);
   const act1 = notes.find((n) => n.text === '第一幕 信标');
-  assert.equal(act1.frameAnchor.absoluteFrame, 150);
+  assert.equal(act1.frameAnchor.absoluteFrame, 45);
   assert.equal(act1.frameAnchor.shotId, 'A1');
-  assert.equal(act1.frameAnchor.shotRelativeFrame, 150);
+  assert.equal(act1.frameAnchor.shotRelativeFrame, 45);
 });
 
 test('示例：全程无 console error / pageerror', async () => {

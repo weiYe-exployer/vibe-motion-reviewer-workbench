@@ -6,6 +6,8 @@
 
 import type {
   CompositionInfo,
+  FeedbackView,
+  HandoffChannel,
   Note,
   NoteInput,
   FeedbackResponse,
@@ -90,8 +92,9 @@ export async function getJsxManifest(): Promise<JsxManifest | null> {
   }
 }
 
-export function getFeedback(): Promise<FeedbackResponse> {
-  return request<FeedbackResponse>('/api/feedback');
+export function getFeedback(view: FeedbackView = 'all'): Promise<FeedbackResponse> {
+  const query = view === 'all' ? '' : `?view=${view}`;
+  return request<FeedbackResponse>(`/api/feedback${query}`);
 }
 
 export function createNote(input: NoteInput): Promise<Note> {
@@ -105,6 +108,85 @@ export function updateNote(input: NoteInput): Promise<Note> {
 export function deleteNote(id: string): Promise<{ok: boolean; id: string}> {
   return request<{ok: boolean; id: string}>(`/api/feedback/${encodeURIComponent(id)}`, {
     method: 'DELETE',
+  });
+}
+
+/** 显式交接（单条，manual）。读取列表、生成 MD、复制文本都不记交接。 */
+export function handoffNote(
+  id: string,
+  expectedRevision?: number,
+  channel: HandoffChannel = 'manual',
+): Promise<Note> {
+  return request<Note>(`/api/feedback/${encodeURIComponent(id)}/handoff`, {
+    method: 'POST',
+    body: JSON.stringify(withRevision({channel}, expectedRevision)),
+  });
+}
+
+export function withdrawNote(id: string, expectedRevision?: number): Promise<Note> {
+  return request<Note>(`/api/feedback/${encodeURIComponent(id)}/withdraw`, {
+    method: 'POST',
+    body: JSON.stringify(withRevision({}, expectedRevision)),
+  });
+}
+
+export function supersedeNote(id: string, by: string, expectedRevision?: number): Promise<Note> {
+  return request<Note>(`/api/feedback/${encodeURIComponent(id)}/supersede`, {
+    method: 'POST',
+    body: JSON.stringify(withRevision({by}, expectedRevision)),
+  });
+}
+
+/** Agent 完成回执（专用端点，强制 expectedRevision；不以交接或定位为前提）。 */
+export function completeNote(
+  id: string,
+  expectedRevision: number,
+  summary: string,
+  verification?: string | null,
+): Promise<Note> {
+  const body: Record<string, unknown> = {expectedRevision, summary};
+  if (verification !== undefined) body.verification = verification;
+  return request<Note>(`/api/feedback/${encodeURIComponent(id)}/complete`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+/** 审阅者手动重开（只做 fixed → open，保留回执与历史）。 */
+export function reopenNote(id: string, expectedRevision: number, reason?: string): Promise<Note> {
+  const body: Record<string, unknown> = {expectedRevision};
+  if (reason !== undefined) body.reason = reason;
+  return request<Note>(`/api/feedback/${encodeURIComponent(id)}/reopen`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+/** 旧记录没有 revision 字段时按 0 处理，与 `validateNote` 的缺省语义一致。 */
+export function revisionOf(note: {revision?: number}): number {
+  return typeof note.revision === 'number' ? note.revision : 0;
+}
+
+function withRevision<T extends Record<string, unknown>>(
+  body: T,
+  expectedRevision: number | undefined,
+): T & {expectedRevision?: number} {
+  return expectedRevision === undefined ? body : {...body, expectedRevision};
+}
+
+export function getHandoffMarkdown(): Promise<string> {
+  return fetch('/api/feedback/handoff.md').then(async (res) => {
+    const text = await res.text();
+    if (!res.ok) {
+      let message = `HTTP ${res.status}`;
+      try {
+        message = (JSON.parse(text) as {error?: string}).error ?? message;
+      } catch {
+        // 保持默认
+      }
+      throw new ApiError(res.status, message);
+    }
+    return text;
   });
 }
 

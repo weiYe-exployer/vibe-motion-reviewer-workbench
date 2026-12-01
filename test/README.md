@@ -37,7 +37,7 @@ npm run test:e2e
 |---|---|---|
 | `mini` | `test/fixtures/mini/` | 集成测试：1 合成 1920×1080×90f，无外部资源 |
 | `e2e` | `test/fixtures/e2e/` | E2E：3 合成，主合成含 SVG / `<text>`+`<tspan>` / `<Img>` / 100% 全屏背景 / `opacity:0` 叠层 / `data-review-id` / `<Sequence>` |
-| 示例 | `examples/review-animation/` | 两幕各 10 秒的真实动画。**由 `test/e2e/example-review.test.ts` 通过真实 CLI 打开验收**（源文件只读，时间轴复制到 ~/tmp） |
+| 示例 | `examples/review-animation/` | 两幕真实动画（第一幕 3 秒 90 帧、第二幕 10 秒 300 帧，共 390 帧）。**由 `test/e2e/example-review.test.ts` 通过真实 CLI 打开验收**（源文件只读，时间轴复制到 ~/tmp） |
 
 **不依赖任何仓库外目录。** 每次测试运行：
 
@@ -97,7 +97,7 @@ Playwright chromium（项目 devDependency，`from 'playwright'`）：
 | `pick.test.ts` | 点选命中链、词间隙、80% 背景、透明层下选可见目标、组合坐标、resize 不漂移 |
 | `notes.test.ts` | 整帧/元素意见保存重载、源码位置展示、状态机、删除、帧锚定复核提示 |
 | `timeline.test.ts` | 真实鼠标/键盘输入：空白轨道点击跳帧、两端不越界、拖动释放后鼠标移动不再改帧、意见刻度可点选且不挪播放头、聚焦轨道一次 ←/→ 走一帧、快速连按不丢步不振荡、Shift 走 15 帧、输入框内方向键不跳帧 |
-| `example-review.test.ts` | **真实示例项目**（`examples/review-animation`，ReviewDemo-16x9）：用 CLI 打开；1920×1080/30fps/600 帧、两幕半开边界与锚定边界 299/300、每幕随帧变化、跨幕跳转、两幕点选与源码定位、两幕意见落盘重载、时间轴副本变更后的复核提示、两幕截图 |
+| `example-review.test.ts` | **真实示例项目**（`examples/review-animation`，ReviewDemo-16x9）：用 CLI 打开；1920×1080/30fps/390 帧（A1 90 + A2 300）、两幕半开边界与锚定边界 89/90、每幕随帧变化、跨幕跳转、两幕点选与源码定位、两幕意见落盘重载、时间轴副本变更后的复核提示、两幕截图 |
 | `example-act2-edges.test.ts` | **第二幕描边/齿尖点选回归**（同一示例项目，真实鼠标）：表盘外圈 `fill:none` 描边多角度可点中、齿轮外缘描边、两个不同齿的齿尖、换帧后按新角度可点中、缩小舞台（1100×760）后仍可点中；负向——表盘内部空心与两齿之间空白不误选、全屏背景不产生指纹；不回退——齿轮中心、指针（并验证帧 520 同坐标不再命中，证明指针随帧扫动） |
 | `jsx-anchor.test.ts` | **JSX 精确标注**（真实 CLI + 真实鼠标，`jsx-anchor-support.ts` 为宽容读取层）：同一帧两个齿共享同一 `<rect>` 定义（路径/起止/源码哈希相同）但实例（react-key 0 vs 5）、bbox、cssPath 可区分；路径为 `src/Act2.tsx` 项目相对；JSON 与 MD 双通道给出精确位置；重载保持；被审源码零写入；无锚点旧意见照常读（容器回退）；`~/tmp` 独立副本改 JSX 后重建 → 徽标「源码已变」+「需复核」，`feedback.json` 字节不变、原位置与实例保留；UI 徽标显示「精确 JSX」 |
 
@@ -123,7 +123,7 @@ node bin/vibe-review.mjs examples/review-animation \
 ```
 
 - 手工审阅意见保存在示例工程的 `review/`。自动化测试使用独立的临时输出目录。
-- 第一幕 `[0, 300)`：深蓝粒子场；第二幕 `[300, 600)`：黑底齿轮。
+- 第一幕 `[0, 90)`：深蓝粒子场；第二幕 `[90, 390)`：黑底齿轮。
 - 稳定的点选目标、坐标与期望指纹见
   [`examples/review-animation/README.md`](../examples/review-animation/README.md) §6。
 

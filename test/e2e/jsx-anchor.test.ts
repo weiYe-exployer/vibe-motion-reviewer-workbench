@@ -34,13 +34,17 @@ const REPO = path.resolve(import.meta.dirname, '../..');
 const EXAMPLE = path.join(REPO, 'examples/review-animation');
 const TIMELINE_SRC = path.join(EXAMPLE, 'timeline.json');
 const COMP = 'ReviewDemo-16x9';
-const TOTAL = 600;
-const FRAME = 450;
+/** 示例总帧数（A1 90 + A2 300），第二幕为 [90, 390)。 */
+const TOTAL = 390;
+/** 第二幕起始帧：齿轮旋转按幕内帧号计算。 */
+const ACT2_START = 90;
+/** 取第二幕中段的一帧（幕内第 150 帧）。 */
+const FRAME = 240;
 const GEAR = {cx: 760, cy: 540};
 
-/** 第 frame 帧的齿轮旋转角（第二幕从 300 帧起算，每帧 0.8°）。 */
+/** 第 frame 帧的齿轮旋转角（第二幕从 90 帧起算，每帧 0.8°）。 */
 function gearRotation(frame: number): number {
-  return ((frame - 300) / 30) * 24;
+  return ((frame - ACT2_START) / 30) * 24;
 }
 
 /** 第 index 个齿的齿尖合成坐标（齿中心半径 218，齿每 22.5° 一个）。 */
@@ -104,9 +108,13 @@ async function pickAndSave(e: CliE2E, cx: number, cy: number, text: string): Pro
   return note;
 }
 
-/** 取出 feedback.md 里某条意见的段落（到下一个 `###` 或文件尾）。 */
+/** 取出 feedback.md 里某条意见的段落（到下一个条目标题或文件尾）。
+ *
+ * 需求变更（R6-LEDGER-06，v0.2.0）：分组标题降为 `###`，条目标题改为 `####`，
+ * 因此按条目层级切块（`#{3,4}` 兼容两版版式，不锁定具体层级）。
+ */
 function mdBlock(md: string, text: string): string | null {
-  const blocks = md.split(/^### /m);
+  const blocks = md.split(/^#{3,4} /m);
   for (const block of blocks) {
     if (block.includes(text)) return block;
   }
@@ -298,7 +306,7 @@ test('JSX-A5：既有容器回退——没有 jsxAnchor 的意见可正常读取
     updatedAt: '2026-11-30T00:00:00.000Z',
     compositionId: COMP,
     frameAnchor: {
-      absoluteFrame: 450,
+      absoluteFrame: 240,
       shotId: 'A2',
       shotRelativeFrame: 150,
       actId: 2,

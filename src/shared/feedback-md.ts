@@ -3,7 +3,7 @@
  * 输出只依赖输入：不读时钟、不用随机数、不依赖 Map 迭代序。
  */
 
-import type {JsxAnchor, Note} from './types.ts';
+import type {AnchorResolution, JsxAnchor, Note} from './types.ts';
 import type {Timeline} from './frame-anchor.ts';
 import {deriveAnchor} from './frame-anchor.ts';
 
@@ -29,6 +29,17 @@ export type RenderOptions = {
   defaultFps?: number;
   /** 为 true 时在首行输出 srcHash 注释（供 JSON/MD 自愈比对，保持幂等）。 */
   srcHash?: string;
+  /**
+   * `full`（缺省）= 全量台账投影（feedback.md）；
+   * `handoff` = 待办交接文档，只应传入 `open` 意见（调用方负责过滤）。
+   */
+  mode?: 'full' | 'handoff';
+  /**
+   * 定义级定位解析（读时计算，不写盘）。传入时，投影会把「原位置」与「当前是否
+   * 仍可确认」分开呈现：失效/歧义/不可用只作为历史记录，不当成当前定位。
+   * 不传则保持 v1 版式（只输出原位置）。
+   */
+  resolveJsxAnchor?: (anchor: JsxAnchor) => AnchorResolution | null;
 };
 
 const SRC_HASH_PREFIX = '<!-- vibe-review src=';
@@ -60,14 +71,21 @@ export function renderFeedbackMd(
   if (options.srcHash) {
     lines.push(`${SRC_HASH_PREFIX}${options.srcHash} -->`);
   }
-  lines.push('# 审阅意见', '');
+  const handoff = options.mode === 'handoff';
+  lines.push(handoff ? '# 待办交接' : '# 审阅意见', '');
   if (notes.length === 0) {
-    lines.push('暂无意见。', '');
+    lines.push(handoff ? '暂无待修复意见。' : '暂无意见。', '');
     return lines.join('\n');
   }
 
-  lines.push(`> 共 ${notes.length} 条意见。`, '');
+  if (handoff) {
+    lines.push(`> 共 ${notes.length} 条待修复意见（仅含待修复）。`, '');
+  } else {
+    lines.push(`> ${describeCounts(notes)}`, '');
+  }
 
+  // 保持 v1 分组版式（`##` 分组 / `###` 条目）：按 (compositionId, shotId) 分组。
+  // 台账状态由顶部计数行与每条 `- 状态：<枚举>` 行体现，旧文件版式不被破坏。
   for (const group of groupNotes(notes, options)) {
     lines.push(
       `## ${group.compositionId} · ${group.shotId} · ${group.notes.length} 条`,
@@ -80,6 +98,19 @@ export function renderFeedbackMd(
   }
 
   return lines.join('\n');
+}
+
+/** 顶部计数：全量台账投影清晰区分待修复 / 待复核 / 历史（R6-LEDGER-06）。 */
+function describeCounts(notes: readonly Note[]): string {
+  let todo = 0;
+  let review = 0;
+  let history = 0;
+  for (const note of notes) {
+    if (note.status === 'open') todo++;
+    else if (note.status === 'fixed') review++;
+    else history++;
+  }
+  return `共 ${notes.length} 条意见：待修复 ${todo} · 待复核 ${review} · 历史 ${history}。`;
 }
 
 function groupNotes(notes: readonly Note[], options: RenderOptions): Group[] {
@@ -164,6 +195,7 @@ function renderNote(note: Note, ordinal: number, options: RenderOptions): string
   );
   lines.push(`- 状态：${note.status}`);
   lines.push(`- ID：\`${note.id}\``);
+  for (const line of describeLedger(note)) lines.push(line);
 
   const fp = note.fingerprint;
   if (!fp) {
@@ -177,6 +209,8 @@ function renderNote(note: Note, ordinal: number, options: RenderOptions): string
     // 精确 JSX 定义：**从 JSON 派生**，不是另写一份。同一份数据两条出口。
     const jsxLine = describeJsxAnchor(fp.jsxAnchor);
     if (jsxLine) lines.push(jsxLine);
+    const resolvedLine = describeResolvedAnchor(fp.jsxAnchor, note, options);
+    if (resolvedLine) lines.push(resolvedLine);
     if (fp.text !== null && fp.text !== '') {
       lines.push(`- 文本：「${escapeMdInline(fp.text)}」`);
     }
@@ -194,7 +228,14 @@ function renderNote(note: Note, ordinal: number, options: RenderOptions): string
   }
 
   lines.push(`- 意见：${escapeMdInline(note.text)}`);
-  if (note.agentReply !== null) {
+  if (note.agentReceipt) {
+    const receipt = note.agentReceipt;
+    lines.push(`- 完成回执：${escapeMdInline(receipt.summary)}（${receipt.at}）`);
+    if (receipt.verification) {
+      lines.push(`- 完成校验：${escapeMdInline(receipt.verification)}`);
+    }
+  }
+  if (note.agentReply !== null && note.agentReply !== note.agentReceipt?.summary) {
     lines.push(`- Agent 回复：${escapeMdInline(note.agentReply)}`);
   }
   return lines;
@@ -250,6 +291,35 @@ function describeAnchorStatus(note: Note, options: RenderOptions): string | null
   }
 }
 
+/**
+ * 台账行：只从 JSON 派生，且**只在存在台账字段时**输出（旧意见输出保持 v1 版式）。
+ */
+function describeLedger(note: Note): string[] {
+  const lines: string[] = [];
+  if (typeof note.revision === 'number' && note.revision > 0) {
+    lines.push(`- 修订：第 ${note.revision} 版`);
+  }
+  if (note.handoff) {
+    lines.push(`- 交接：${note.handoff.firstAt}（${note.handoff.channel}）`);
+  }
+  if (note.supersededBy) {
+    lines.push(`- 替代：已被 \`${note.supersededBy}\` 接替`);
+  }
+  if (note.supersedes) {
+    lines.push(`- 替代：接替 \`${note.supersedes}\``);
+  }
+  if (note.withdrawnAt) {
+    lines.push(`- 撤回：${note.withdrawnAt}`);
+  }
+  if (note.recurrenceOf) {
+    lines.push(`- 复发：关联 \`${note.recurrenceOf}\``);
+  }
+  if (note.frozen) {
+    lines.push(`- 冻结：${note.frozen.at}`);
+  }
+  return lines;
+}
+
 function describeElement(fp: NonNullable<Note['fingerprint']>): string {
   const parts = [`\`${fp.tagName}\``];
   for (const key of ['fill', 'stroke', 'src', 'class']) {
@@ -277,8 +347,83 @@ function describeJsxAnchor(anchor: JsxAnchor | null | undefined): string | null 
   return parts.join(' · ');
 }
 
-function firstLine(text: string): string {
-  const line = text.split(/\r\n|\r|\n/, 1)[0] ?? '';
+/**
+ * 定位解析的人读行：把「原位置」与「当前是否仍可确认」分开。
+ *
+ * - 可确认（exact / moved / formatted / edited）且未修正：输出当前文件与行列，
+ *   并注明是否移动 / 仅格式变化 / 内容已变化；
+ * - 不可确认（ambiguous / unresolved / structure-unavailable / build-unavailable）
+ *   或已修改 / 终态：**不**把原位置呈现为当前位置，只说明定位状态；原位置由
+ *   `describeJsxAnchor` 的「JSX 定义」行作为历史记录保留。
+ */
+function describeResolvedAnchor(
+  anchor: JsxAnchor | null | undefined,
+  note: Note,
+  options: RenderOptions,
+): string | null {
+  if (!options.resolveJsxAnchor || !anchor || anchor.precision !== 'element') return null;
+  const resolution = options.resolveJsxAnchor(anchor);
+  if (!resolution) return null;
+
+  // 已修改 / 终态：定位默认停用，不输出任何「当前」线索。
+  if (note.status !== 'open') {
+    return '- 定位：已修改/历史，源码定位停用（原位置仅作历史记录）';
+  }
+
+  const {definition, currentLocation} = resolution;
+
+  // 旧锚的历史兼容精准命中（裁决 I）：只作信息展示，不写成「当前定义」。
+  if (definition.infoOnly) {
+    const where = currentLocation
+      ? `（\`${currentLocation.file}:${currentLocation.line}:${currentLocation.column}\`）`
+      : '';
+    return `- 定位：旧意见缺少可核对的作用域证据，该定义在当前构建可定位${where}，但不作为当前定位；请重新点选（原位置仅作历史记录）`;
+  }
+
+  // 实例无法确认时（验收后裁决 A）：定义仍可定位，但**不得**写成「当前定义」，
+  // 必须同时说明实例未复核与需重新点选。定义可定位不等于实例可定位。
+  if (resolution.instance.ambiguous) {
+    const where = currentLocation
+      ? `（\`${currentLocation.file}:${currentLocation.line}:${currentLocation.column}\`）`
+      : '';
+    const changed =
+      definition.status === 'edited' && definition.change === 'content-changed'
+        ? '，且定义内容已变化'
+        : '';
+    return `- 定位：当前构建可定位该定义${where}${changed}，但实例按创建时记录、未在当前构建复核，需重新点选（原位置仅作历史记录）`;
+  }
+
+  switch (definition.status) {
+    case 'exact':
+      return currentLocation
+        ? `- 当前定义：\`${currentLocation.file}:${currentLocation.line}:${currentLocation.column}\`（未变）`
+        : null;
+    case 'moved':
+      return currentLocation
+        ? `- 当前定义：\`${currentLocation.file}:${currentLocation.line}:${currentLocation.column}\`（行号已变化，内容未变）`
+        : null;
+    case 'formatted':
+      return currentLocation
+        ? `- 当前定义：\`${currentLocation.file}:${currentLocation.line}:${currentLocation.column}\`（仅格式变化，内容未变）`
+        : null;
+    case 'edited':
+      return currentLocation
+        ? `- 当前定义：\`${currentLocation.file}:${currentLocation.line}:${currentLocation.column}\`（定义内容已变化）`
+        : null;
+    case 'ambiguous':
+      return '- 定位：候选无法唯一确认，需重新点选（原位置仅作历史记录）';
+    case 'unresolved':
+      return '- 定位：源码定位已失效，相关代码可能已修改（原位置仅作历史记录）';
+    case 'structure-unavailable':
+      return '- 定位：创建于定义指纹上线前，无法跨行号追踪，需重新点选（原位置仅作历史记录）';
+    case 'build-unavailable':
+      return '- 定位：当前构建缺少源码定义表，定位暂不可用（原位置仅作历史记录）';
+    default:
+      return null;
+  }
+}
+
+function firstLine(text: string): string {  const line = text.split(/\r\n|\r|\n/, 1)[0] ?? '';
   return line.length > 0 ? line : '（无标题）';
 }
 

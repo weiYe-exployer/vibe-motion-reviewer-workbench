@@ -140,7 +140,7 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
 
   const timelines: Record<string, Timeline | null> = meta?.timelines ?? {};
   const timelineSource = meta?.timelineSource ?? {};
-  const notesApi = useNotes(timelines, timelineSource);
+  const notesApi = useNotes(timelines, timelineSource, jsxManifest);
 
   // 默认合成。
   React.useEffect(() => {
@@ -244,9 +244,14 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
     [jsxManifest],
   );
 
+  /**
+   * 选中一条意见：只设置选中态。
+   *
+   * 决策 4：选中历史/既有意见**不得**把它的指纹写进新建草稿——旧指纹、旧实例、
+   * 旧帧都不能被带入「新建意见」。草稿只由点选画面或整帧意见产生。
+   */
   const handleSelectNote = React.useCallback((note: Note) => {
     setSelectedNoteId(note.id);
-    setDraftFingerprint(note.fingerprint);
   }, []);
 
   /** 点时间轴刻度：选中该条**并跳到它的帧**（刻度的语义就是「跳到这条意见」）。 */
@@ -254,10 +259,13 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
     (note: Note) => {
       setPlaying(false);
       setSelectedNoteId(note.id);
-      setDraftFingerprint(note.fingerprint);
-      setFrame(note.frameAnchor.absoluteFrame);
+      // 与列表入口保持同一口径：只有待办闭环（open / fixed）且帧锚有效时才跳帧；
+      // 历史终态与失效帧锚不自动跳，避免落到另一幕被当成原目标。
+      const frame = notesApi.frameResolutionOf(note);
+      const inLoop = note.status === 'open' || note.status === 'fixed';
+      if (inLoop && frame.autoJump) setFrame(note.frameAnchor.absoluteFrame);
     },
-    [],
+    [notesApi],
   );
 
   const createNote = React.useCallback(
@@ -368,6 +376,8 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
           notes={notesApi.notes}
           selectedId={selectedNoteId}
           anchorOf={notesApi.anchorOf}
+          frameResolutionOf={notesApi.frameResolutionOf}
+          resolutionOf={notesApi.resolutionOf}
           draft={draft}
           jsxManifest={jsxManifest}
           onSelect={handleSelectNote}
@@ -378,6 +388,18 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
           onDelete={async (id) => {
             await notesApi.remove(id);
             setSelectedNoteId((current) => (current === id ? null : current));
+          }}
+          onHandoff={async (id, revision) => {
+            await notesApi.handoff(id, revision);
+          }}
+          onWithdraw={async (id, revision) => {
+            await notesApi.withdraw(id, revision);
+          }}
+          onSupersede={async (id, by, revision) => {
+            await notesApi.supersede(id, by, revision);
+          }}
+          onReopen={async (id, revision) => {
+            await notesApi.reopen(id, revision);
           }}
           onSeek={seekTo}
         />

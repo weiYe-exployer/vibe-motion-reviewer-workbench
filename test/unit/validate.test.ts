@@ -24,7 +24,16 @@ import {makeAnchor, makeFingerprint, makeNote} from './helpers.ts';
 // ---------------------------------------------------------------- 枚举
 
 test('枚举：三组取值与 REQUIREMENTS 冻结值一致', () => {
-  assert.deepEqual([...NOTE_STATUSES], ['open', 'fixed', 'verified', 'rejected']);
+  // 需求变更（R6-LEDGER-06，v0.2.0）：新增两个终态 withdrawn / superseded。
+  // v1 四态仍是前缀，旧文件不受影响；见 doc/REQUIREMENTS.md §6.6。
+  assert.deepEqual([...NOTE_STATUSES], [
+    'open',
+    'fixed',
+    'verified',
+    'rejected',
+    'withdrawn',
+    'superseded',
+  ]);
   assert.deepEqual([...NOTE_CATEGORIES], ['layout', 'copy', 'color', 'motion', 'timing', 'other']);
   assert.deepEqual([...NOTE_SEVERITIES], ['blocker', 'normal', 'nit']);
 });
@@ -44,6 +53,9 @@ test('状态机表：open→fixed；fixed→verified|rejected；终态不回退'
   assert.deepEqual([...STATUS_TRANSITIONS.fixed].sort(), ['rejected', 'verified']);
   assert.deepEqual([...STATUS_TRANSITIONS.verified], []);
   assert.deepEqual([...STATUS_TRANSITIONS.rejected], []);
+  // R6-LEDGER：新增两个终态，无出边（由独立端点写入，不经普通状态流转）。
+  assert.deepEqual([...STATUS_TRANSITIONS.withdrawn], []);
+  assert.deepEqual([...STATUS_TRANSITIONS.superseded], []);
 });
 
 test('状态机：同值视为合法 no-op（只改文本不改状态）', () => {

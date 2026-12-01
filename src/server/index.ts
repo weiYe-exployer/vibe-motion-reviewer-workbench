@@ -12,8 +12,9 @@ import {ensureReviewDirs, assertContainedOutputFiles} from './project.ts';
 import {buildBundle, JSX_MANIFEST_FILENAME} from './bundle.ts';
 import {readManifest} from './jsx-manifest.ts';
 import type {JsxManifest} from '../shared/jsx-manifest.ts';
+import {resolveAnchor} from '../shared/jsx-manifest.ts';
 import {findFile, sendFile, classifyPath} from './static.ts';
-import type {MetaResponse, Note, NoteInput, CompositionInfo} from '../shared/types.ts';
+import type {MetaResponse, Note, NoteInput, CompositionInfo, FeedbackView} from '../shared/types.ts';
 import type {Timeline} from '../shared/frame-anchor.ts';
 import {acquireLock, LockBusyError, type HeldLock} from './lock.ts';
 import {
@@ -32,9 +33,22 @@ import {
   type FeedbackPaths,
 } from './feedback-store.ts';
 import {
+  handoffNote,
+  supersedeNote,
+  withdrawNote,
+  deleteNote,
+  completeNote,
+  reopenNote,
+  type LedgerResult,
+} from './ledger.ts';
+import {isHistory, isReviewQueue, isTodo} from '../shared/ledger.ts';
+import {renderFeedbackMd} from '../shared/feedback-md.ts';
+import {
   sendJson,
   readJsonBody,
   parseNoteInput,
+  parseCompleteInput,
+  parseReopenInput,
   applyNoteInput,
   checkWriteOrigin,
   isLoopbackHostname,
@@ -297,9 +311,23 @@ async function handleRequest(
     return;
   }
 
+  if (urlPath === '/api/feedback/handoff.md') {
+    if (method !== 'GET' && method !== 'HEAD') {
+      sendJson(res, 405, {error: `不支持的方法：${method}（/api/feedback/handoff.md 只接受 GET）`});
+      return;
+    }
+    await handleHandoffMarkdown(res, state);
+    return;
+  }
+
   if (urlPath === '/api/feedback') {
     if (method === 'GET') {
-      await handleListFeedback(res, state);
+      const view = parseView(rawUrl);
+      if (view === null) {
+        sendJson(res, 400, {error: 'view 只能是 all / todo / review / history'});
+        return;
+      }
+      await handleListFeedback(res, state, view);
       return;
     }
     if (method === 'POST') {
@@ -310,21 +338,9 @@ async function handleRequest(
     return;
   }
 
-  const deleteMatch = /^\/api\/feedback\/(.+)$/.exec(urlPath);
-  if (deleteMatch) {
-    if (method !== 'DELETE') {
-      sendJson(res, 405, {error: `不支持的方法：${method}`});
-      return;
-    }
-    // urlPath 已经过整体解码，这里再解码一次只为兼容被双重编码的 id；
-    // 失败时退回原文，不让非法编码抛到 500。
-    let noteId = deleteMatch[1];
-    try {
-      noteId = decodeURIComponent(noteId);
-    } catch {
-      // 保持原样
-    }
-    await handleDeleteFeedback(res, state, noteId, log);
+  const noteRoute = matchNoteRoute(urlPath);
+  if (noteRoute) {
+    await handleNoteRoute(req, res, state, log, noteRoute);
     return;
   }
 
@@ -365,6 +381,7 @@ async function handleRequest(
 async function handleListFeedback(
   res: http.ServerResponse,
   state: State,
+  view: FeedbackView,
 ): Promise<void> {
   const result = readNotes(state.paths.feedbackJson);
   if (result.kind === 'legacy') {
@@ -373,9 +390,265 @@ async function handleListFeedback(
     });
     return;
   }
-  const notes = result.notes;
   await refreshProjection(state, () => {});
-  sendJson(res, 200, {notes});
+  sendJson(res, 200, {notes: filterNotes(result.notes, view)});
+}
+
+/** 只读待办交接文档：仅含仍有效且待修复（`open`）的意见（R6-LEDGER-06）。 */
+async function handleHandoffMarkdown(
+  res: http.ServerResponse,
+  state: State,
+): Promise<void> {
+  const result = readNotes(state.paths.feedbackJson);
+  if (result.kind === 'legacy') {
+    sendJson(res, 500, {
+      error: new LegacyFeedbackError(state.paths.feedbackJson, result.issues).message,
+    });
+    return;
+  }
+  const todo = result.notes.filter(isTodo);
+  const md = renderFeedbackMd(todo, {
+    timelines: timelineRecord(state.timeline),
+    mode: 'handoff',
+    // 交接文档里也不得把已知失效的原位置呈现为当前位置。
+    resolveJsxAnchor: state.jsxManifest
+      ? (anchor) => resolveAnchor({anchor, manifest: state.jsxManifest})
+      : undefined,
+  });
+  res.writeHead(200, {
+    'Content-Type': 'text/markdown; charset=utf-8',
+    'Content-Length': Buffer.byteLength(md),
+    'Cache-Control': 'no-store',
+  });
+  res.end(md);
+}
+
+function parseView(rawUrl: string): FeedbackView | null {
+  const query = rawUrl.split('?')[1] ?? '';
+  const params = new URLSearchParams(query);
+  const view = params.get('view');
+  if (view === null || view === '') return 'all';
+  if (view === 'all' || view === 'todo' || view === 'review' || view === 'history') return view;
+  return null;
+}
+
+function filterNotes(notes: readonly Note[], view: FeedbackView): Note[] {
+  switch (view) {
+    case 'todo':
+      return notes.filter(isTodo);
+    case 'review':
+      return notes.filter(isReviewQueue);
+    case 'history':
+      return notes.filter(isHistory);
+    default:
+      return [...notes];
+  }
+}
+
+type NoteRoute =
+  | {kind: 'delete'; id: string}
+  | {kind: 'handoff'; id: string}
+  | {kind: 'supersede'; id: string}
+  | {kind: 'withdraw'; id: string}
+  | {kind: 'complete'; id: string}
+  | {kind: 'reopen'; id: string};
+
+function decodeId(raw: string): string {
+  // urlPath 已经过整体解码，这里再解码一次只为兼容被双重编码的 id；
+  // 失败时退回原文，不让非法编码抛到 500。
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function matchNoteRoute(urlPath: string): NoteRoute | null {
+  const sub = /^\/api\/feedback\/(.+)\/(handoff|supersede|withdraw|complete|reopen)$/.exec(urlPath);
+  if (sub) {
+    const kind = sub[2] as 'handoff' | 'supersede' | 'withdraw' | 'complete' | 'reopen';
+    return {kind, id: decodeId(sub[1])};
+  }
+  const plain = /^\/api\/feedback\/(.+)$/.exec(urlPath);
+  if (plain) return {kind: 'delete', id: decodeId(plain[1])};
+  return null;
+}
+
+async function handleNoteRoute(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  state: State,
+  log: (msg: string) => void,
+  route: NoteRoute,
+): Promise<void> {
+  const method = req.method ?? 'GET';
+  if (route.kind === 'delete') {
+    if (method !== 'DELETE') {
+      sendJson(res, 405, {error: `不支持的方法：${method}`});
+      return;
+    }
+    await handleDeleteFeedback(res, state, route.id, log);
+    return;
+  }
+
+  if (method !== 'POST') {
+    sendJson(res, 405, {error: `不支持的方法：${method}（${route.kind} 只接受 POST）`});
+    return;
+  }
+
+  if (route.kind === 'complete' || route.kind === 'reopen') {
+    await handleIntentRoute(req, res, state, log, route);
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendJson(res, body.status, {error: body.message});
+    return;
+  }
+  if (typeof body.value !== 'object' || body.value === null || Array.isArray(body.value)) {
+    sendJson(res, 400, {error: '请求体必须是 JSON 对象'});
+    return;
+  }
+  const payload = body.value as Record<string, unknown>;
+  // 字段出现即须为非负安全整数：显式 null 不是「省略」，按值域无效拒绝。
+  if (
+    'expectedRevision' in payload &&
+    !(
+      typeof payload.expectedRevision === 'number' &&
+      Number.isSafeInteger(payload.expectedRevision) &&
+      payload.expectedRevision >= 0
+    )
+  ) {
+    sendJson(res, 400, {error: 'expectedRevision 必须是非负安全整数'});
+    return;
+  }
+  const expectedRevision =
+    typeof payload.expectedRevision === 'number' ? payload.expectedRevision : undefined;
+
+  try {
+    let updated: Note | null = null;
+    const outcome = await mutateNotes(
+      state.paths,
+      {getTimelines: () => timelineRecord(state.timeline), getJsxManifest: () => state.jsxManifest},
+      (notes) => {
+        let result: LedgerResult;
+        if (route.kind === 'handoff') {
+          const channel = payload.channel;
+          // 本批只实现单条显式交接（manual）；copy / export 属批量与复制提案，值域无效。
+          if (channel !== 'manual') {
+            throw new ApiError(400, 'channel 只能是 manual（本批只支持单条显式交接）');
+          }
+          result = handoffNote(notes, route.id, {channel, now: state.now(), expectedRevision});
+        } else if (route.kind === 'supersede') {
+          if (typeof payload.by !== 'string' || payload.by.length === 0) {
+            throw new ApiError(400, 'by 必须是非空的接替意见 ID');
+          }
+          result = supersedeNote(notes, route.id, {
+            by: payload.by,
+            now: state.now(),
+            expectedRevision,
+          });
+        } else {
+          result = withdrawNote(notes, route.id, {now: state.now(), expectedRevision});
+        }
+        if (!result.ok) {
+          throw new ApiError(result.status, result.message, result.code);
+        }
+        updated = result.note;
+        return result.notes;
+      },
+    );
+    applyHealState(state, outcome.healed, log);
+    sendJson(res, 200, updated as unknown as Note);
+  } catch (err) {
+    if (err instanceof ApiError) {
+      sendJson(res, err.status, {error: err.message, ...(err.code ? {code: err.code} : {})});
+      return;
+    }
+    if (err instanceof LegacyFeedbackError) {
+      sendJson(res, 500, {error: err.message});
+      return;
+    }
+    throw err;
+  }
+}
+
+/**
+ * 专用意图端点：Agent 完成回执 / 审阅者手动重开。
+ *
+ * 与普通 `POST /api/feedback` 明确区分：这两条路径**直接写状态**，
+ * 不经通用状态机（`STATUS_TRANSITIONS` 保持原样），并强制 `expectedRevision`。
+ */
+async function handleIntentRoute(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  state: State,
+  log: (msg: string) => void,
+  route: {kind: 'complete' | 'reopen'; id: string},
+): Promise<void> {
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendJson(res, body.status, {error: body.message});
+    return;
+  }
+
+  const parsed = route.kind === 'complete' ? parseCompleteInput(body.value) : parseReopenInput(body.value);
+  if (!parsed.ok) {
+    sendJson(res, parsed.status, {error: parsed.message, ...(parsed.code ? {code: parsed.code} : {})});
+    return;
+  }
+
+  try {
+    let updated: Note | null = null;
+    const outcome = await mutateNotes(
+      state.paths,
+      {getTimelines: () => timelineRecord(state.timeline), getJsxManifest: () => state.jsxManifest},
+      (notes) => {
+        const result =
+          route.kind === 'complete'
+            ? completeNote(notes, route.id, {
+                expectedRevision: (parsed.value as {expectedRevision: number}).expectedRevision,
+                summary: (parsed.value as {summary: string}).summary,
+                verification: (parsed.value as {verification: string | null}).verification,
+                now: state.now(),
+              })
+            : reopenNote(notes, route.id, {
+                expectedRevision: (parsed.value as {expectedRevision: number}).expectedRevision,
+                reason: (parsed.value as {reason: string | null}).reason,
+                now: state.now(),
+              });
+        if (!result.ok) {
+          throw new ApiError(result.status, result.message, result.code);
+        }
+        updated = result.note;
+        return result.notes;
+      },
+    );
+    applyHealState(state, outcome.healed, log);
+    sendJson(res, 200, updated as unknown as Note);
+  } catch (err) {
+    if (err instanceof ApiError) {
+      sendJson(res, err.status, {error: err.message, ...(err.code ? {code: err.code} : {})});
+      return;
+    }
+    if (err instanceof LegacyFeedbackError) {
+      sendJson(res, 500, {error: err.message});
+      return;
+    }
+    throw err;
+  }
+}
+
+function applyHealState(state: State, healed: boolean, log: (msg: string) => void): void {  if (healed) {
+    state.warnings = state.warnings.filter((w) => w.code !== 'md-heal-failed');
+  } else {
+    state.warnings = [
+      ...state.warnings.filter((w) => w.code !== 'md-heal-failed'),
+      {code: 'md-heal-failed', compositionId: null},
+    ];
+    log('feedback.md 写入失败，已记录；下次 GET 会重试自愈');
+  }
 }
 
 async function handleCreateFeedback(
@@ -399,7 +672,7 @@ async function handleCreateFeedback(
     let created: Note | null = null;
     const outcome = await mutateNotes(
       state.paths,
-      {getTimelines: () => timelineRecord(state.timeline)},
+      {getTimelines: () => timelineRecord(state.timeline), getJsxManifest: () => state.jsxManifest},
       (notes) => {
         const applied = applyNoteInput(parsed.value, {
           existing: notes,
@@ -419,7 +692,7 @@ async function handleCreateFeedback(
           jsxManifest: state.jsxManifest,
         });
         if (!applied.ok) {
-          throw new ApiError(applied.status, applied.message);
+          throw new ApiError(applied.status, applied.message, applied.code);
         }
         created = applied.note;
         return applied.notes;
@@ -437,7 +710,7 @@ async function handleCreateFeedback(
     sendJson(res, 200, created as unknown as Note);
   } catch (err) {
     if (err instanceof ApiError) {
-      sendJson(res, err.status, {error: err.message});
+      sendJson(res, err.status, {error: err.message, ...(err.code ? {code: err.code} : {})});
       return;
     }
     if (err instanceof LegacyFeedbackError) {
@@ -454,28 +727,27 @@ async function handleDeleteFeedback(
   id: string,
   log: (msg: string) => void,
 ): Promise<void> {
-  let removed = false;
+  let removed: Note | null = null;
   try {
     const outcome = await mutateNotes(
       state.paths,
-      {getTimelines: () => timelineRecord(state.timeline)},
+      {getTimelines: () => timelineRecord(state.timeline), getJsxManifest: () => state.jsxManifest},
       (notes) => {
-        const index = notes.findIndex((n) => n.id === id);
-        if (index === -1) return notes;
-        removed = true;
-        return notes.filter((n) => n.id !== id);
+        const result = deleteNote(notes, id);
+        if (!result.ok) {
+          if (result.status === 404) throw new ApiError(404, result.message);
+          throw new ApiError(result.status, result.message, result.code);
+        }
+        removed = result.removed;
+        return result.notes;
       },
     );
-    if (outcome.healed) {
-      state.warnings = state.warnings.filter((w) => w.code !== 'md-heal-failed');
-    } else {
-      state.warnings = [
-        ...state.warnings.filter((w) => w.code !== 'md-heal-failed'),
-        {code: 'md-heal-failed', compositionId: null},
-      ];
-      log('feedback.md 写入失败，已记录；下次 GET 会重试自愈');
-    }
+    applyHealState(state, outcome.healed, log);
   } catch (err) {
+    if (err instanceof ApiError) {
+      sendJson(res, err.status, {error: err.message, ...(err.code ? {code: err.code} : {})});
+      return;
+    }
     if (err instanceof LegacyFeedbackError) {
       sendJson(res, 500, {error: err.message});
       return;
@@ -491,10 +763,12 @@ async function handleDeleteFeedback(
 
 class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  readonly code?: string;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -516,6 +790,7 @@ function timelineRecord(state: TimelineState): Record<string, Timeline | null> {
 async function refreshProjection(state: State, log: (msg: string) => void): Promise<boolean> {
   const healed = await healMarkdown(state.paths, {
     getTimelines: () => timelineRecord(state.timeline),
+    getJsxManifest: () => state.jsxManifest,
   });
   if (healed) {
     state.warnings = state.warnings.filter((w) => w.code !== 'md-heal-failed');

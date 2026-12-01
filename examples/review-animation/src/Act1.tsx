@@ -73,16 +73,45 @@ const DriftingField: React.FC = () => {
   );
 };
 
+/** 第一幕共 3 秒（90 帧 @30fps），信标每 0.5 秒一拍，整幕 6 拍。 */
+const BEAT_FRAMES = 15;
+/** 每拍同时向外扩散的声波环数量。 */
+const RIPPLE_COUNT = 3;
+/** 声波环相对外圈基础半径 120 的扩散距离。 */
+const RIPPLE_SPREAD = 96;
+
 const Beacon: React.FC = () => {
   const frame = useCurrentFrame();
-  // 呼吸：半径在 60–70 之间缓慢变化，帧与帧之间可见差异。
+  // 呼吸：中间圆半径在 64±8% 之间缓慢变化，帧与帧之间可见差异。
   const pulse = 1 + 0.08 * Math.sin(frame / 14);
-  const haloOpacity = 0.18 + 0.12 * Math.sin(frame / 20);
+  // 扬声器式脉冲：每拍把外圈快速推出，再按阻尼余弦收回。
+  // 完全由帧号推导，同一帧的结果固定，可逐帧复现。
+  const beatPhase = (frame % BEAT_FRAMES) / BEAT_FRAMES;
+  const kick = 1 + 0.2 * Math.exp(-beatPhase * 5) * Math.cos(beatPhase * Math.PI * 2);
+  const haloOpacity = 0.2 + 0.14 * Math.exp(-beatPhase * 4);
   return (
     <g data-review-id="act1-beacon">
-      <circle cx={1520} cy={330} r={120 * pulse} fill="#ffd489" opacity={haloOpacity} />
+      <circle cx={1520} cy={330} r={120 * kick} fill="#ffd489" opacity={haloOpacity} />
       <circle cx={1520} cy={330} r={64 * pulse} fill="#ffd489" />
-      <circle cx={1520} cy={330} r={26} fill="#fff6df" />
+      {/* 内圈：按批注换成红色 */}
+      <circle cx={1520} cy={330} r={26} fill="#ff3b30" />
+      {/* 声波环：与同一拍点同步外扩并淡出。追加在内圈之后，
+          前三个 circle 的次序不变，已有的元素实例定位仍然有效。 */}
+      {Array.from({length: RIPPLE_COUNT}, (_, i) => {
+        const phase = (beatPhase + i / RIPPLE_COUNT) % 1;
+        return (
+          <circle
+            key={i}
+            cx={1520}
+            cy={330}
+            r={120 + phase * RIPPLE_SPREAD}
+            fill="none"
+            stroke="#ffd489"
+            strokeWidth={3}
+            opacity={0.4 * (1 - phase)}
+          />
+        );
+      })}
     </g>
   );
 };

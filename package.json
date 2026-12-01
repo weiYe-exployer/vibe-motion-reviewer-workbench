@@ -1,6 +1,6 @@
 {
   "name": "vibe-motion-reviewer-workbench",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Remotion 成片审阅工作台：逐帧、点选元素、把意见钉到帧+元素+源码位置",

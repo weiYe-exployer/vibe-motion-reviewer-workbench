@@ -473,6 +473,46 @@ body {
 .note__status--fixed { background: rgba(90, 200, 250, 0.18); color: #5ac8fa; }
 .note__status--verified { background: rgba(120, 220, 160, 0.18); color: #78dca0; }
 .note__status--rejected { background: rgba(208, 86, 74, 0.18); color: #f0a89f; }
+.note__status--withdrawn { background: rgba(150, 150, 160, 0.18); color: #b6b6c0; }
+.note__status--superseded { background: rgba(150, 150, 160, 0.18); color: #b6b6c0; }
+
+.note__ledger {
+  margin: 4px 0 0;
+  font-size: 11px;
+}
+
+.note__supersede {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.note__supersede select {
+  font-size: 11px;
+  max-width: 120px;
+}
+
+.note-tabs {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.note-tabs .btn {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+.note-tabs__review {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-left: auto;
+}
 
 .note__shot {
   margin-left: auto;
@@ -599,6 +639,78 @@ body {
   background: rgba(120, 220, 160, 0.1);
 }
 
+.jsx-anchor__badge--ok {
+  color: #78dca0;
+  border-color: rgba(120, 220, 160, 0.45);
+  background: rgba(120, 220, 160, 0.1);
+}
+
+.jsx-anchor__badge--info {
+  color: #5ac8fa;
+  border-color: rgba(90, 200, 250, 0.45);
+  background: rgba(90, 200, 250, 0.1);
+}
+
+.jsx-anchor__badge--warn {
+  color: var(--gold);
+  border-color: rgba(216, 169, 74, 0.45);
+  background: rgba(216, 169, 74, 0.1);
+}
+
+.jsx-anchor__badge--muted {
+  color: var(--text-dim);
+}
+
+.jsx-anchor__original,
+.jsx-anchor__current {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  flex-basis: 100%;
+}
+
+.jsx-anchor__label {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.jsx-anchor__change {
+  color: var(--gold);
+}
+
+.jsx-anchor__jump {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.jsx-anchor__copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-basis: 100%;
+}
+
+.jsx-anchor__history {
+  flex-basis: 100%;
+  margin-top: 2px;
+}
+
+.jsx-anchor__history > summary {
+  cursor: pointer;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.jsx-anchor__history .jsx-anchor__original {
+  margin-top: 4px;
+}
+
+.draft__hint {
+  font-size: 11px;
+  margin: 0;
+}
+
 .jsx-anchor__badge--precise-jsx-stale,
 .jsx-anchor__badge--unresolved {
   color: var(--gold);
@@ -629,4 +741,17 @@ body {
 .jsx-anchor__review {
   flex-basis: 100%;
   color: var(--gold);
+}
+
+.note__editor {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.note__edit-toggle {
+  margin-top: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
 }

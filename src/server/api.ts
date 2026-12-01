@@ -8,8 +8,14 @@
 
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import crypto from 'node:crypto';
-import type {Note, NoteInput, CompositionInfo} from '../shared/types.ts';
-import {validateNoteInput, validateStatusTransition, isNoteStatus} from '../shared/validate.ts';
+import type {Note, NoteInput, CompositionInfo, NoteStatus} from '../shared/types.ts';
+import {
+  validateNoteInput,
+  validateStatusTransition,
+  isNoteStatus,
+  findForbiddenClientFields,
+} from '../shared/validate.ts';
+import {wasHandedOff, hasLedgerProvenance} from '../shared/ledger.ts';
 import {buildJsxAnchor} from '../shared/jsx-manifest.ts';
 import type {JsxManifest} from '../shared/jsx-manifest.ts';
 import type {Timeline} from '../shared/frame-anchor.ts';
@@ -220,16 +226,61 @@ export type FeedbackApplyContext = {
 
 export type ApplyResult =
   | {ok: true; notes: Note[]; note: Note}
-  | {ok: false; status: number; message: string};
+  | {
+      ok: false;
+      status: number;
+      message: string;
+      code?: string;
+      reason?: string;
+    };
+
+/** 台账冲突/非法操作的可诊断错误码（§16.3）。 */
+export type LedgerErrorCode =
+  | 'FROZEN'
+  | 'NOT_DELETABLE'
+  | 'ANCHOR_LOCKED'
+  | 'MIXED_INTENT'
+  | 'REVISION_CONFLICT'
+  | 'ALREADY_SUPERSEDED'
+  | 'PREDECESSOR_CONFLICT'
+  | 'NOT_WITHDRAWABLE'
+  | 'NOT_OPEN'
+  | 'NOT_FIXED'
+  | 'INVALID_REFERENCE'
+  | 'IMMUTABLE';
+
+function ledgerError(status: number, code: LedgerErrorCode, message: string): ApplyResult {
+  return {ok: false, status, message, code, reason: message};
+}
+
+function revisionOf(note: Note): number {
+  return typeof note.revision === 'number' ? note.revision : 0;
+}
+
+function sameJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+function ledgerEvent(
+  at: string,
+  kind: NonNullable<Note['history']>[number]['kind'],
+  by: NonNullable<Note['history']>[number]['by'],
+  extra: Partial<NonNullable<Note['history']>[number]> = {},
+): NonNullable<Note['history']>[number] {
+  return {at, kind, by, ...extra};
+}
 
 /**
  * 把一次 POST 应用到 notes 上（纯计算，不做 IO）。
  *
- * - 新建（无 id 或未知 id）：`status` 恒为 `open`（忽略请求体里的 status），
- *   `verifiedAt=null`，`createdAt=updatedAt=now`。
- * - 更新（已存在 id）：**保留已存 `createdAt` 与原 `frameAnchor`**，
- *   只允许改 text/severity/category/agentReply/status；锚点不被偷偷改写。
- * - 越界校验只针对**新锚定**（新建或显式采纳）；历史意见因时长变更越界仍可编辑与关闭。
+ * v1 基线保持不变（新建恒 `open`、更新保留 `createdAt` 与原 `frameAnchor`），
+ * 在其上叠加台账规则（R6-LEDGER）：
+ * - 已交接意见的普通编辑不得改动原帧/指纹（409 `RELOCATE_REQUIRED`）；
+ * - 已交接意见的正文/严重度/分类修订写入 `edited` 历史（保留前后值与时间）；
+ * - `verified` 冻结正文/验收/锚点，`rejected`/`withdrawn`/`superseded` 为不可编辑历史；
+ * - 状态流转追加 `status` 事件，`fixed → verified` 写冻结快照。
+ *
+ * 越界校验只针对**新锚定**（新建）；历史意见因时长变更越界仍可编辑与关闭。
  */
 export function applyNoteInput(
   input: NoteInput,
@@ -240,32 +291,140 @@ export function applyNoteInput(
     : -1;
 
   if (existingIndex === -1) {
-    const anchorCheck = checkNewAnchor(input, ctx);
-    if (!anchorCheck.ok) return anchorCheck;
+    // 乐观并发保护：带 expectedRevision 的更新表示「改一条已存在的记录」。
+    // 目标已不存在（例如被别的页面删除）时必须失败，不能借 upsert 把它复活。
+    // 不带 expectedRevision 的未知 id 仍按 v1 兼容语义 upsert。
+    if (input.id !== undefined && input.expectedRevision !== undefined) {
+      return ledgerError(
+        404,
+        'REVISION_CONFLICT',
+        `意见已不存在（可能已被删除）：${input.id}；请刷新后重试`,
+      );
+    }
+    return createNoteFromInput(input, ctx);
+  }
+  return updateNoteFromInput(input, ctx, existingIndex);
+}
 
-    const now = ctx.now();
-    const note: Note = {
-      id: input.id ?? ctx.newId(),
-      status: 'open',
-      createdAt: now,
-      updatedAt: now,
-      compositionId: input.compositionId,
-      frameAnchor: input.frameAnchor,
-      fingerprint: resolveFingerprintJsxAnchor(input, ctx),
-      category: input.category,
-      text: input.text,
-      severity: input.severity,
-      agentReply: input.agentReply ?? null,
-      verifiedAt: null,
-    };
-    return {ok: true, notes: [...ctx.existing, note], note};
+function createNoteFromInput(input: NoteInput, ctx: FeedbackApplyContext): ApplyResult {
+  const anchorCheck = checkNewAnchor(input, ctx);
+  if (!anchorCheck.ok) return anchorCheck;
+
+  // 复发关联：只能指向已存在的已验证意见（R6-LEDGER-03）。
+  const recurrenceOf = input.recurrenceOf ?? null;
+  if (recurrenceOf !== null) {
+    const target = ctx.existing.find((n) => n.id === recurrenceOf);
+    if (!target) {
+      return ledgerError(400, 'INVALID_REFERENCE', `复发关联指向不存在的意见：${recurrenceOf}`);
+    }
+    if (target.status !== 'verified') {
+      return ledgerError(
+        409,
+        'INVALID_REFERENCE',
+        `复发关联只能指向已验证意见；${recurrenceOf} 当前为 ${target.status}`,
+      );
+    }
+    if (input.id !== undefined && input.id === recurrenceOf) {
+      return ledgerError(400, 'INVALID_REFERENCE', '复发意见必须使用新的意见 ID');
+    }
   }
 
+  const now = ctx.now();
+  const note: Note = {
+    id: input.id ?? ctx.newId(),
+    status: 'open',
+    createdAt: now,
+    updatedAt: now,
+    compositionId: input.compositionId,
+    frameAnchor: input.frameAnchor,
+    fingerprint: resolveFingerprintJsxAnchor(input, ctx),
+    category: input.category,
+    text: input.text,
+    severity: input.severity,
+    agentReply: input.agentReply ?? null,
+    verifiedAt: null,
+    revision: 1,
+    handoff: null,
+    // 服务端写入的 `created` 事件是「新版本来源」的唯一证据：
+    // 旧 v1 意见没有它，普通编辑永远不会补写（避免把旧记录洗成「确定未交接」）。
+    history: [ledgerEvent(now, 'created', 'reviewer')],
+    supersededBy: null,
+    supersedes: null,
+    withdrawnAt: null,
+    recurrenceOf,
+    frozen: null,
+  };
+  return {ok: true, notes: [...ctx.existing, note], note};
+}
+
+function updateNoteFromInput(
+  input: NoteInput,
+  ctx: FeedbackApplyContext,
+  existingIndex: number,
+): ApplyResult {
   const previous = ctx.existing[existingIndex];
+
+  // 乐观并发：陈旧界面上的写请求必须失败，避免覆盖别人的修改。
+  if (
+    input.expectedRevision !== undefined &&
+    input.expectedRevision !== revisionOf(previous)
+  ) {
+    return ledgerError(
+      409,
+      'REVISION_CONFLICT',
+      `意见已被修改（期望第 ${input.expectedRevision} 版，实际第 ${revisionOf(previous)} 版）；请刷新后重试`,
+    );
+  }
+
   const targetStatus = input.status ?? previous.status;
   if (!isNoteStatus(targetStatus)) {
     return {ok: false, status: 400, message: `未知状态：${String(targetStatus)}`};
   }
+
+  const contentChanged = {
+    text: input.text !== previous.text,
+    severity: input.severity !== previous.severity,
+    category: input.category !== previous.category,
+    frameAnchor: !sameJson(input.frameAnchor, previous.frameAnchor),
+    fingerprint: !sameJson(input.fingerprint, previous.fingerprint),
+    // agentReply 也算「内容」：冻结后只允许同值 no-op（L02-03b）。
+    agentReply: (input.agentReply ?? previous.agentReply) !== previous.agentReply,
+  };
+  const contentFieldsChanged =
+    contentChanged.text ||
+    contentChanged.severity ||
+    contentChanged.category ||
+    contentChanged.frameAnchor ||
+    contentChanged.fingerprint ||
+    contentChanged.agentReply;
+
+  // 冻结（verified）：正文、验收要求与锚点不可再改；允许 no-op 与 agentReply 更新。
+  if (previous.status === 'verified') {
+    if (contentFieldsChanged) {
+      return ledgerError(409, 'FROZEN', '该意见已验证并冻结，正文、验收要求与锚点不可再修改');
+    }
+    if (targetStatus !== previous.status) {
+      return {
+        ok: false,
+        status: 400,
+        message: `不允许的状态转换：${previous.status} → ${targetStatus}`,
+      };
+    }
+    return applyUpdateResult(previous, input, ctx, {contentFieldsChanged, targetStatus});
+  }
+
+  // 其余历史（rejected / withdrawn / superseded）不可编辑。
+  if (previous.status === 'rejected' || previous.status === 'withdrawn' || previous.status === 'superseded') {
+    if (contentFieldsChanged || targetStatus !== previous.status) {
+      return ledgerError(
+        409,
+        'IMMUTABLE',
+        `该意见处于历史状态 ${previous.status}，不可编辑或改状态`,
+      );
+    }
+    return {ok: true, notes: [...ctx.existing], note: previous};
+  }
+
   const transition = validateStatusTransition(previous.status, targetStatus);
   if (!transition.ok) {
     return {
@@ -275,7 +434,80 @@ export function applyNoteInput(
     };
   }
 
+  // 已交接：普通编辑不得改动原帧/指纹（需要显式重新定位；本版未开放）。
+  if (
+    (contentChanged.frameAnchor || contentChanged.fingerprint) &&
+    wasHandedOff(previous)
+  ) {
+    return ledgerError(
+      409,
+      'ANCHOR_LOCKED',
+      '该意见已交接，原帧与元素锚点不能由普通编辑改动；请新建意见或使用显式重新定位',
+    );
+  }
+
+  return applyUpdateResult(previous, input, ctx, {contentFieldsChanged, targetStatus});
+}
+
+/** 构造更新后的记录（追加历史、修订号 +1、写冻结快照）。 */
+function applyUpdateResult(
+  previous: Note,
+  input: NoteInput,
+  ctx: FeedbackApplyContext,
+  opts: {contentFieldsChanged: boolean; targetStatus: Note['status']},
+): ApplyResult {
   const now = ctx.now();
+  const targetStatus = opts.targetStatus;
+  const events: NonNullable<Note['history']> = [];
+  const handedOff = wasHandedOff(previous);
+
+  if (targetStatus !== previous.status) {
+    events.push(
+      ledgerEvent(now, 'status', 'reviewer', {from: previous.status, to: targetStatus}),
+    );
+  }
+
+  // 已交接后的修订保留前后值与时间（R6-LEDGER-01）。
+  // 交接状态未知的旧记录同样留痕：不写盘 `created`，但修订历史必须可查。
+  if (handedOff || !hasLedgerProvenance(previous)) {
+    for (const field of ['text', 'severity', 'category'] as const) {
+      const before = previous[field];
+      const after = input[field];
+      if (before !== after) {
+        events.push(
+          ledgerEvent(now, 'edited', 'reviewer', {
+            field,
+            before: String(before),
+            after: String(after),
+          }),
+        );
+      }
+    }
+  }
+
+  const revision = revisionOf(previous) + 1;
+  const verifiedAt =
+    targetStatus === 'verified'
+      ? previous.verifiedAt ?? now
+      : null;
+
+  const agentReply = input.agentReply ?? previous.agentReply;
+  const fingerprint = handedOff
+    ? previous.fingerprint
+    : mergeFingerprintOnUpdate(previous, input, ctx);
+  const changed =
+    targetStatus !== previous.status ||
+    input.text !== previous.text ||
+    input.severity !== previous.severity ||
+    input.category !== previous.category ||
+    agentReply !== previous.agentReply ||
+    !sameJson(fingerprint, previous.fingerprint);
+
+  // 无实质变化（例如冻结意见的同值 no-op）：不改 updatedAt / revision，避免空写。
+  if (!changed && events.length === 0) {
+    return {ok: true, notes: [...ctx.existing], note: previous};
+  }
+
   const updated: Note = {
     ...previous,
     status: targetStatus,
@@ -283,14 +515,33 @@ export function applyNoteInput(
     category: input.category,
     text: input.text,
     severity: input.severity,
-    agentReply: input.agentReply ?? previous.agentReply,
-    verifiedAt: targetStatus === 'verified' ? previous.verifiedAt ?? now : null,
+    agentReply,
+    verifiedAt,
+    revision,
     // 编辑不重算精确锚点：锚点代表「当初指的是哪个 JSX」，改文案不该漂移。
-    // 若请求显式带了新的 jsxAnchorInput，也只在原指纹本来就存在时替换。
-    fingerprint: mergeFingerprintOnUpdate(previous, input, ctx),
+    fingerprint,
   };
 
+  // fixed → verified：写入冻结快照（本版不要求为旧 verified 回填）。
+  if (targetStatus === 'verified' && previous.status !== 'verified') {
+    updated.frozen = {
+      at: now,
+      revision,
+      text: input.text,
+      severity: input.severity,
+      category: input.category,
+      frameAnchor: previous.frameAnchor,
+      fingerprint: updated.fingerprint ?? null,
+    };
+  }
+
+  if (events.length > 0) {
+    updated.history = [...(previous.history ?? []), ...events];
+  }
+
   const notes = [...ctx.existing];
+  const existingIndex = notes.findIndex((n) => n.id === previous.id);
+  if (existingIndex === -1) throw new Error(`内部错误：更新目标不存在 ${previous.id}`);
   notes[existingIndex] = updated;
   return {ok: true, notes, note: updated};
 }
@@ -473,6 +724,15 @@ function checkNewAnchor(
 }
 
 export function parseNoteInput(body: unknown): {ok: true; value: NoteInput} | {ok: false; status: number; message: string; issues: Array<{path: string; message: string}>} {
+  const forbidden = findForbiddenClientFields(body);
+  if (forbidden.length > 0) {
+    return {
+      ok: false,
+      status: 400,
+      message: `客户端不能提交服务端生成的台账字段：${forbidden.join(' / ')}`,
+      issues: forbidden.map((path) => ({path, message: 'CLIENT_FORBIDDEN_FIELD'})),
+    };
+  }
   const result = validateNoteInput(body);
   if (!result.ok) {
     return {
@@ -483,6 +743,107 @@ export function parseNoteInput(body: unknown): {ok: true; value: NoteInput} | {o
     };
   }
   return {ok: true, value: result.value};
+}
+
+/** 完成回执的输入上限（与实现设计 §4.2 一致）。 */
+export const COMPLETE_SUMMARY_MAX = 4000;
+export const COMPLETE_VERIFICATION_MAX = 2000;
+
+export type CompleteParse =
+  | {ok: true; value: {expectedRevision: number; summary: string; verification: string | null}}
+  | {ok: false; status: number; message: string; code?: string};
+
+/**
+ * `POST /api/feedback/:id/complete` 的输入解析（值域错误一律 400，不是 409）。
+ *
+ * - `expectedRevision`：必填、非负安全整数；
+ * - `summary`：必填、trim 后非空、≤ 4000 字符；
+ * - `verification`：可选、≤ 2000 字符。
+ *
+ * 客户端提交服务端生成字段（`agentReceipt` 等）一律 400 `CLIENT_FORBIDDEN_FIELD`。
+ */
+export function parseCompleteInput(body: unknown): CompleteParse {
+  if (!isPlainObject(body)) {
+    return {ok: false, status: 400, message: '请求体必须是 JSON 对象', code: 'INVALID_INPUT'};
+  }
+  const forbidden = findForbiddenClientFields(body);
+  if (forbidden.length > 0) {
+    return {
+      ok: false,
+      status: 400,
+      message: `客户端不能提交服务端生成的台账字段：${forbidden.join(' / ')}`,
+      code: 'CLIENT_FORBIDDEN_FIELD',
+    };
+  }
+  const expectedRevision = body.expectedRevision;
+  if (
+    typeof expectedRevision !== 'number' ||
+    !Number.isSafeInteger(expectedRevision) ||
+    expectedRevision < 0
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      message: 'expectedRevision 必须是非负安全整数',
+      code: 'INVALID_INPUT',
+    };
+  }
+  const summary = body.summary;
+  if (typeof summary !== 'string' || summary.trim().length === 0) {
+    return {ok: false, status: 400, message: 'summary 必须是非空字符串', code: 'INVALID_INPUT'};
+  }
+  if (summary.length > COMPLETE_SUMMARY_MAX) {
+    return {
+      ok: false,
+      status: 400,
+      message: `summary 过长（上限 ${COMPLETE_SUMMARY_MAX} 字符）`,
+      code: 'INVALID_INPUT',
+    };
+  }
+  let verification: string | null = null;
+  if (body.verification !== undefined && body.verification !== null) {
+    if (typeof body.verification !== 'string') {
+      return {ok: false, status: 400, message: 'verification 必须是字符串或 null', code: 'INVALID_INPUT'};
+    }
+    if (body.verification.length > COMPLETE_VERIFICATION_MAX) {
+      return {
+        ok: false,
+        status: 400,
+        message: `verification 过长（上限 ${COMPLETE_VERIFICATION_MAX} 字符）`,
+        code: 'INVALID_INPUT',
+      };
+    }
+    verification = body.verification;
+  }
+  return {ok: true, value: {expectedRevision, summary, verification}};
+}
+
+export type ReopenParse =
+  | {ok: true; value: {expectedRevision: unknown; reason: string | null}}
+  | {ok: false; status: number; message: string; code?: string};
+
+/**
+ * `POST /api/feedback/:id/reopen` 的输入解析。
+ *
+ * `expectedRevision` 的**值域**不在这里判：终态（`verified` 等）必须优先得到
+ * 409 `FROZEN`，即使请求没带版本。值域错误由 `reopenNote` 在终态检查之后判 400。
+ */
+export function parseReopenInput(body: unknown): ReopenParse {
+  if (!isPlainObject(body)) {
+    return {ok: false, status: 400, message: '请求体必须是 JSON 对象', code: 'INVALID_INPUT'};
+  }
+  let reason: string | null = null;
+  if (body.reason !== undefined && body.reason !== null) {
+    if (typeof body.reason !== 'string') {
+      return {ok: false, status: 400, message: 'reason 必须是字符串或 null', code: 'INVALID_INPUT'};
+    }
+    reason = body.reason;
+  }
+  return {ok: true, value: {expectedRevision: body.expectedRevision, reason}};
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
 export function newNoteId(): string {
