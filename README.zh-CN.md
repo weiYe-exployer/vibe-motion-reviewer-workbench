@@ -170,7 +170,15 @@ node bin/vibe-review.mjs examples/review-animation
 }
 ```
 
-AI 根据这份结构化信息直接定位到 `src/Act2.tsx:29:7` 修改并校验后，带着开始处理时读到的 `expectedRevision` 调用 `POST /api/feedback/:id/complete` 提交完成回执，意见即变为 `fixed` 并移出待办；后续重载预览时，工作台会在读时按最新构建重新校验每条锚点（区分「未变 / 已移动 / 仅格式变化 / 定义已变化 / 需重新点选 / 定位失效」），同时永久保留原始锚点作为历史记录。
+AI 根据这份结构化信息直接定位到 `src/Act2.tsx:29:7` 修改并校验后，带着开始处理时读到的 `expectedRevision` 调用 `POST /api/feedback/:id/complete` 提交完成回执，意见即变为 `fixed` 并移出待办。
+
+### 核心机制
+
+- **读时 JSX 锚点校验（七态解析）** — 源码位置不是一次性写死，而是每次加载预览时基于最新构建的 JSX 定义表**读时重算**，自动区分「未变（`exact`）」「已移动（`moved`）」「仅格式变化（`formatted`）」「定义已变化（`edited`）」「需重新点选（`ambiguous`）」「定位失效（`unresolved`）」与「构建不可用（`build-unavailable`）」。同父下增删无关兄弟或修改展示属性不会误判源码已变；歧义或失效锚点安全降级，绝不误导 AI 改错行，同时永久保留原始锚点供追溯。
+- **原子写入的两态台账与乐观并发** — `review/feedback.json` 采用加锁临时文件原子替换写入，`review/feedback.md` 始终由 JSON 全量派生。意见采用 `open` ↔ `fixed` 两态流转，完整支持单条显式交接、修订前后历史、冲突意见显式替代、撤回、复发关联以及严格的删除门禁（已交接或已有回执的意见不可静默删除）。Agent 完成回执（`/complete`）与重开（`/reopen`）强制校验 `expectedRevision`，遇到审阅者中途改需求直接返回 `409 REVISION_CONFLICT`。
+- **Remotion 原生序列全帧发现与隐式包装压平** — 由于 Remotion 的 `<Sequence>` 与 `<Series>` 子节点按「挂载即注册」生效，切换合成时工作台会执行一次可跳过的受控快速扫描并持续合并实时快照，确保多层 `<Series>`、1 帧序列与条件渲染序列都能完整发现；默认将 `<AbsoluteFill>` 与媒体节点（`<Img>` / `<Video>` / `<Audio>`）按透明壳压平，并用稳定结构键（`seq:<结构键>`）替代 Remotion 每次挂载随机生成的 `id`。
+- **任意画幅逻辑坐标系与防白屏隔离** — 元素包围盒统一存为合成逻辑像素坐标，不依赖 16:9 比例；文本词间隙命中容差随舞台缩放比线性校正，极小元素选中框自动钳制最小 8px 可见尺寸。在 `CompositionManagerProvider` 与被审 `<Root>` 之间内置 `RootBoundary` 错误边界，被审工程中某个合成尺寸声明非法时不会导致整个工作台白屏，其余合法合成照常审阅。
+- **回环安全与源码只读边界** — 服务仅监听 `127.0.0.1`，所有写接口校验 `Host` 与 `Origin` 防御 DNS rebinding 与跨站写入；严格拦截 `../`、路径与符号链接穿越，保证反馈文件绝不落入被审源码目录，对被审动画源码全程 100% 只读。
 
 ## 命令行参数
 

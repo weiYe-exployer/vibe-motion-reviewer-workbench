@@ -170,7 +170,15 @@ Instead of asking you to describe visual changes in vague prose, the workbench t
 }
 ```
 
-When the AI finishes editing and posts `POST /api/feedback/:id/complete` with `expectedRevision`, the note transitions to `fixed` and leaves the todo queue. On reload, the workbench re-resolves every JSX anchor at read time (`exact`, `moved`, `formatted`, `edited`, `ambiguous`, or `unresolved`) while keeping the original anchor intact as immutable history.
+When the AI finishes editing and posts `POST /api/feedback/:id/complete` with `expectedRevision`, the note transitions to `fixed` and leaves the todo queue.
+
+### Core Mechanisms
+
+- **Read-time JSX anchor resolution (7 states)** — Source locations are re-verified at read time against the latest preview build rather than trusting stale line numbers. Each anchor resolves to `exact`, `moved`, `formatted`, `edited`, `ambiguous`, `unresolved`, or `build-unavailable`. Adding unrelated siblings or presentational attributes does not falsely flag unchanged JSX as edited; ambiguous or broken anchors degrade safely instead of pointing the AI at the wrong line, while original anchors are kept as immutable history.
+- **Atomic two-state ledger & optimistic concurrency** — `review/feedback.json` is written via lock-protected atomic replacement, and `review/feedback.md` is deterministically derived from it. Notes follow a two-state loop (`open` ↔ `fixed`) with explicit handoff, full revision history, explicit supersede (conflicting notes keep both records), withdraw, recurrence links, and strict delete guards. Agent completion receipts (`POST /api/feedback/:id/complete`) and reopens require `expectedRevision`, returning `409 REVISION_CONFLICT` if the reviewer edited the note mid-flight.
+- **Native Remotion sequence discovery & wrapper flattening** — Because Remotion registers `<Sequence>` and `<Series>` children on mount, switching compositions runs a fast, skippable controlled scan and merges live snapshots so nested `<Series>`, 1-frame sequences, and conditionally rendered sequences are all discovered. Implicit `<AbsoluteFill>` and media wrappers (`<Img>`, `<Video>`, `<Audio>`) are flattened transparently, and anchors use stable structural keys (`seq:<key>`) instead of Remotion's ephemeral per-mount random IDs.
+- **Aspect-agnostic coordinates & crash isolation** — Element bounding boxes are stored in composition logical coordinates, text word-gap hit tolerance scales linearly with stage zoom, and tiny elements clamp their selection highlight to at least 8 CSS px for readability. A `RootBoundary` error boundary isolates invalid compositions in the reviewed project so one broken declaration never blanks out valid compositions.
+- **Local-only, read-only security boundary** — The server binds strictly to `127.0.0.1`, validates `Host` and `Origin` on every write to prevent DNS rebinding and CSRF, blocks path and symlink traversal so review files can never be written into the reviewed project's source tree, and never modifies project source files.
 
 ## CLI Options
 
