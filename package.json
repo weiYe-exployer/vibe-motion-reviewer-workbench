@@ -1,10 +1,17 @@
 {
   "name": "vibe-motion-reviewer-workbench",
   "version": "0.4.0",
-  "private": true,
   "type": "module",
-  "description": "Remotion 成片审阅工作台：逐帧、点选元素、把意见钉到帧+元素+源码位置",
+  "description": "Local visual review workbench for Remotion animations — pin feedback to exact frames, native sequences, element instances, and JSX source locations for AI coding agents.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/weiYe-exployer/vibe-motion-reviewer-workbench.git"
+  },
+  "homepage": "https://github.com/weiYe-exployer/vibe-motion-reviewer-workbench#readme",
+  "bugs": {
+    "url": "https://github.com/weiYe-exployer/vibe-motion-reviewer-workbench/issues"
+  },
   "keywords": [
     "remotion",
     "video",
@@ -30,7 +37,10 @@
   },
   "files": [
     "bin",
-    "dist"
+    "dist",
+    "skills",
+    "LICENSE",
+    "README.md"
   ],
   "engines": {
     "node": ">=22.18"

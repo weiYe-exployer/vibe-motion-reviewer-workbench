@@ -45,6 +45,27 @@ The AI has to guess **which exact frame**, **which SVG/HTML instance**, and **wh
 - **Agent-friendly HTTP API** — read views, handoff Markdown, completion receipts, and reopen, with optimistic concurrency via `expectedRevision`.
 - **Local-only, read-only safety** — the server binds to `127.0.0.1`, validates `Host` and `Origin` on writes, blocks path and symlink escapes, and never writes to the reviewed project's source.
 
+## Install as an AI Agent Skill / Plugin
+
+Install the bundled [`vibe-review`](skills/vibe-review/SKILL.md) skill so your AI coding agent can automatically launch the workbench, read your JSX-anchored feedback, fix the Remotion code, and post completion receipts.
+
+**Universal Agent Skills (Claude Code, Codex, Cursor, Antigravity, etc.):**
+
+```sh
+npx skills add weiYe-exployer/vibe-motion-reviewer-workbench
+```
+
+**Claude Code Plugin Marketplace:**
+
+```text
+/plugin marketplace add weiYe-exployer/vibe-motion-reviewer-workbench
+/plugin install vibe-review
+```
+
+Once installed, simply ask your agent in any Remotion project:
+- *"Open the review workbench for this Remotion project."*
+- *"Read the pending review notes and fix them."*
+
 ## Quick Start
 
 Requires Node.js 22.18 or newer.

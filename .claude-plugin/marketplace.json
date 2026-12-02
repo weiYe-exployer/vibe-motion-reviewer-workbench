@@ -1,0 +1,17 @@
+{
+  "name": "vibe-motion-reviewer-workbench",
+  "owner": {
+    "name": "weiYe-exployer"
+  },
+  "metadata": {
+    "description": "Visual review workbench plugin for Remotion animations and AI coding agents."
+  },
+  "plugins": [
+    {
+      "name": "vibe-review",
+      "source": "./",
+      "description": "Launch the local Remotion review workbench, read frame-accurate JSX-anchored feedback, and submit completion receipts.",
+      "version": "0.4.0"
+    }
+  ]
+}
