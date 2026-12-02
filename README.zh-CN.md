@@ -2,12 +2,37 @@
 
 [English](README.md) | 简体中文
 
-本地 Remotion 审阅工作台。播放或逐帧查看合成，点选画面元素，把意见绑定到帧号、元素实例和源码位置，再将反馈文件交给 Agent 修改。
+**面向 AI 协作时代的 Remotion 动画审阅工作台。**
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Node.js >= 22.18](https://img.shields.io/badge/node-%3E%3D22.18-brightgreen.svg)
 ![Remotion 4.0.544](https://img.shields.io/badge/remotion-4.0.544-0b84ff.svg)
 ![Tests: 655 passing](https://img.shields.io/badge/tests-655%20passing-brightgreen.svg)
+
+## 这个项目是做什么的？（为什么不是 Remotion Studio）
+
+当你用 AI 编程助手（Claude Code、Codex、Cursor 等）制作和精调 Remotion 动画时，**最痛的环节往往不是生成初稿，而是“精细修改时很难准确告诉 AI 改哪里”**：
+
+> *“大概第 4 秒的时候，左边那个小齿轮转得有点快，右边卡片的描边再亮一点……”*
+
+靠自然语言描述，AI 只能靠猜——猜你说的是哪一帧、哪一个 SVG/HTML 实例、对应哪一行 JSX 代码，结果经常改偏或反复返工。
+
+**`vibe-motion-reviewer-workbench` 不是用来替代 Remotion Studio 的，而是一个专为审视与反馈打造的轻量工作台**：它直接复用 Remotion 原生播放与序列树能力，让你在画面上**直接点选问题元素**，自动把审阅意见精确钉到 **帧号 + 序列位置 + 元素实例 + JSX 源码起止行列**，再一键交接给 AI Agent 精准修改。
+
+| 维度 | Remotion Studio | `vibe-motion-reviewer-workbench` |
+| --- | --- | --- |
+| **核心定位** | 动画开发、预览与视频渲染工具 | **动画审视与 AI 精准修改交接工作台** |
+| **提修改意见的方式** | 肉眼看帧，再靠自然语言在对话框里描述 | **画面上直接点选任意 HTML/SVG 元素**，自动生成帧号 + 实例指纹 + JSX `文件:行:列` |
+| **交付产物** | 导出的视频成片 | 结构化 `review/feedback.json` + 交接版 `review/feedback.md` + Agent 完成回执 HTTP API |
+| **源码安全边界** | 完整 Studio 环境 | 仅绑定 `127.0.0.1`，对被审工程源码 **100% 只读** |
+
+## 实机效果预览
+
+![审阅工作台实机操作演示](assets/workbench-demo.gif)
+
+| 16:9 逐帧点选、原生序列大纲与精确 JSX 锚定 | 3:4 竖屏任意画幅适配与合成目录树 |
+| :---: | :---: |
+| ![16:9 元素点选与精确 JSX 源码定位](assets/workbench-16x9-picking.png) | ![3:4 竖屏画幅与合成目录树](assets/workbench-3x4-portrait.png) |
 
 ## 核心亮点
 
