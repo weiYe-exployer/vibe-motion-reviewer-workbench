@@ -45,6 +45,27 @@
 - **面向 Agent 的 HTTP API**：分视图读取、待办交接文档、完成回执与重开，并通过 `expectedRevision` 做乐观并发校验。
 - **本地只读安全边界**：服务只绑定 `127.0.0.1`，写请求校验 `Host` 与 `Origin`，拦截路径与符号链接穿越，从不写入被审工程的源码。
 
+## 在 AI Agent 中安装为 Skill / 插件
+
+安装仓库内置的 [`vibe-review`](skills/vibe-review/SKILL.md) Skill 后，你的 AI 编程助手就能在对话中自动启动审阅工作台、读取精确到 JSX 行列的待修复意见、修改 Remotion 源码并提交完成回执。
+
+**通用 Agent Skills 安装（支持 Claude Code、Codex、Cursor、Antigravity 等）：**
+
+```sh
+npx skills add weiYe-exployer/vibe-motion-reviewer-workbench
+```
+
+**Claude Code 插件市场安装：**
+
+```text
+/plugin marketplace add weiYe-exployer/vibe-motion-reviewer-workbench
+/plugin install vibe-review
+```
+
+安装完成后，在任意 Remotion 工程中直接对话即可：
+- *“打开审阅工作台，我要审一下这个动画”*
+- *“读取待修复的审阅意见并按要求修改代码”*
+
 ## 快速开始
 
 需要 Node.js 22.18 或更高版本。
