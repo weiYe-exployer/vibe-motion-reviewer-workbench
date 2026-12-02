@@ -81,9 +81,9 @@ async function outlineKeys(): Promise<string[]> {
 /**
  * 按显示名找大纲行。
  *
- * 主合成用了 `<AbsoluteFill>`，它会注册成隐式序列（`<AbsoluteFill>`，设计 F8/R2），
- * 因此 `Hero` / `Pic` 的结构键取决于父链，不能硬编码。按显示名定位既稳定，
- * 又不回避「隐式序列也进大纲」这一真实行为。
+ * 主合成根是 `<AbsoluteFill>`，Remotion 会把它注册成隐式序列（`<AbsoluteFill>`）。
+ * 这类透明包装壳默认被压平（`showInTimeline === false` 语义），不再出现在大纲里；
+ * `Hero` / `Pic` 的结构键仍可能因父链变化，因此按显示名定位，不硬编码结构键。
  */
 function outlineRowByName(name: string) {
   return e.page
@@ -354,11 +354,12 @@ test('N-E10 大纲结构：Hero 与 Pic 两个平级序列都存在，层级相�
     await pic.getAttribute('data-depth'),
     'Hero 与 Pic 在源码里平级，大纲层级必须相同',
   );
-  // 隐式序列 `<AbsoluteFill>` 允许出现（设计 F8/R2），但媒体节点不得进入大纲。
+  // 透明包装壳默认压平：`<AbsoluteFill>` 与媒体节点都不得进入大纲。
   const labels = await e.page.$$eval('[data-testid=outline-sequence] .outline__label', (nodes) =>
     nodes.map((n) => (n.textContent ?? '').trim()),
   );
   assert.ok(!labels.includes('<Img>'), `媒体节点不得进入大纲：${JSON.stringify(labels)}`);
+  assert.ok(!labels.includes('<AbsoluteFill>'), `透明包装壳不得进入大纲：${JSON.stringify(labels)}`);
 });
 
 test('N-E11 大纲帧范围：闭区间 absFrom–(absFrom+absDuration-1)', async () => {
@@ -369,15 +370,24 @@ test('N-E11 大纲帧范围：闭区间 absFrom–(absFrom+absDuration-1)', asyn
   }
 });
 
-test('N-E12 大纲显示名：name prop 原样展示', async () => {
+test('N-E12 大纲显示名：name prop 原样展示，透明包装壳默认压平', async () => {
   await openTab('outline');
   assert.equal(await outlineRowByName('Hero').count(), 1);
   assert.equal(await outlineRowByName('Pic').count(), 1);
-  // 隐式序列保留结构性名字（设计 R2），不得被替换成「未命名序列」。
+  // 显式 `name` prop 原样展示，不得被替换成「未命名序列」。
   const labels = await e.page.$$eval('[data-testid=outline-sequence] .outline__label', (nodes) =>
     nodes.map((n) => (n.textContent ?? '').trim()),
   );
-  assert.ok(labels.includes('<AbsoluteFill>'), `隐式序列名应保留：${JSON.stringify(labels)}`);
+  assert.ok(labels.includes('Hero'), `具名序列应原样展示：${JSON.stringify(labels)}`);
+  assert.ok(labels.includes('Pic'), `具名序列应原样展示：${JSON.stringify(labels)}`);
+  // Remotion 自动注册的 `<AbsoluteFill>` 是透明包装壳：默认压平，不进大纲。
+  assert.ok(
+    !labels.includes('<AbsoluteFill>'),
+    `透明包装壳不得进入大纲：${JSON.stringify(labels)}`,
+  );
+  // 压平后子序列上移：Hero/Pic 都是顶层（depth 0）。
+  assert.equal(await outlineRowByName('Hero').getAttribute('data-depth'), '0');
+  assert.equal(await outlineRowByName('Pic').getAttribute('data-depth'), '0');
 });
 
 test('N-E13 点序列行跳帧：seekTo(absFrom) 并暂停', async () => {

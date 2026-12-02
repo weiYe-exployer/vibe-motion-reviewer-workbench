@@ -1,4 +1,4 @@
-/** 示例项目 `examples/review-animation`（ReviewDemo-16x9）的端到端验收。
+/** 示例项目 `examples/review-animation`（ReviewDemo-16x9 / ReviewDemo-3x4）的端到端验收。
  *
  * 与 `render/pick/notes` 三个夹具用例的区别：
  * - 这里**用真实 CLI**（`bin/vibe-review.mjs`）打开仓库内的示例项目，走用户实际路径；
@@ -6,10 +6,12 @@
  *   两个 `<Sequence>`（`Act1-深海浮游` [0,90)、`Act2-机械剖面` [90,390)）；
  * - 断言两幕的半开区间、锚定边界 89/90、两幕各自随帧变化、跨幕跳转、
  *   稳定元素点选与源码定位、两幕意见落盘重载。
+ * - v0.5.0 起 `ReviewDemo-3x4`（1080×1440 竖屏）作为第二个合成存在；默认仍选 16:9。
  *
- * 结构键断言用**后缀匹配**：示例组件根是 `<AbsoluteFill>`，它会注册成隐式序列
- * （设计 F8/R2），因此原生键形如 `<AbsoluteFill>#0/Act1-深海浮游#0`。
- * 断言 `^seq:.*Act1-深海浮游#0$` 既锁定「锚到哪一段」，又不把隐式父链写死。
+ * 结构键断言用**后缀匹配**：示例组件根是 `<AbsoluteFill>`，Remotion 会把它注册成
+ * 隐式序列，结构键形如 `<AbsoluteFill>#0/Act1-深海浮游#0`（锚点兼容保留父链）。
+ * 但这类透明包装壳默认被压平，**不出现在大纲里**；断言 `^seq:.*Act1-深海浮游#0$`
+ * 既锁定「锚到哪一段」，又不把隐式父链写死。
  *
  * 不访问 how-we-see，不使用其资源或依赖。
  */
@@ -131,13 +133,19 @@ async function saveNote(text: string): Promise<void> {
 
 // ---------------------------------------------------------------- 规格
 
-test('示例：合成规格为 ReviewDemo-16x9 / 1920×1080 / 30fps / 390 帧', async () => {
+test('示例：合成规格为 ReviewDemo-16x9 / 1920×1080 / 30fps / 390 帧，另有 ReviewDemo-3x4', async () => {
   const options = await e.page.$$eval('[data-testid=composition-select] option', (nodes) =>
     nodes.map((n) => ({value: (n as HTMLOptionElement).value, text: n.textContent ?? ''})),
   );
-  assert.deepEqual(options.map((o) => o.value), [COMP]);
+  // 默认选中仍是 16:9 主合成（非 `Scene-` 且 `-16x9` 后缀优先）。
+  assert.deepEqual(options.map((o) => o.value), [COMP, 'ReviewDemo-3x4']);
   assert.match(options[0].text, /1920×1080/);
   assert.match(options[0].text, /390f/);
+  const portrait = options.find((o) => o.value === 'ReviewDemo-3x4');
+  assert.ok(portrait, '缺 ReviewDemo-3x4 合成');
+  assert.match(portrait!.text, /1080×1440/);
+  assert.match(portrait!.text, /300f/);
+  assert.equal(await e.page.inputValue('[data-testid=composition-select]'), COMP);
 
   const topbar = (await e.page.textContent('.topbar__readout')) ?? '';
   assert.match(topbar, /30fps/);
@@ -145,6 +153,82 @@ test('示例：合成规格为 ReviewDemo-16x9 / 1920×1080 / 30fps / 390 帧', 
 
   const stage = await e.stage();
   assert.ok(Math.abs(stage.width / stage.height - 16 / 9) < 0.02, '舞台不是 16:9');
+});
+
+test('示例：左侧序列大纲不含 <AbsoluteFill>，只展示两幕真实分镜', async () => {
+  await e.page.click('[data-testid=nav-tab-outline]');
+  await e.page.waitForTimeout(300);
+  const labels = await e.page.$$eval('[data-testid=outline-sequence] .outline__label', (nodes) =>
+    nodes.map((n) => (n.textContent ?? '').trim()),
+  );
+  assert.ok(labels.includes('Act1-深海浮游'), `大纲缺第一幕：${JSON.stringify(labels)}`);
+  assert.ok(labels.includes('Act2-机械剖面'), `大纲缺第二幕：${JSON.stringify(labels)}`);
+  assert.ok(
+    !labels.includes('<AbsoluteFill>'),
+    `透明包装壳不得进入大纲：${JSON.stringify(labels)}`,
+  );
+  assert.deepEqual(labels.sort(), ['Act1-深海浮游', 'Act2-机械剖面'].sort());
+
+  // 结构键保留包装壳父链（锚点兼容），但展示层级已压平到 0。
+  const rows = await e.page.$$eval('[data-testid=outline-sequence]', (nodes) =>
+    nodes.map((n) => ({
+      key: n.getAttribute('data-sequence-key') ?? '',
+      depth: n.getAttribute('data-depth') ?? '',
+    })),
+  );
+  const act1 = rows.find((r) => r.key.endsWith('Act1-深海浮游#0'));
+  assert.ok(act1, `缺第一幕序列行：${JSON.stringify(rows)}`);
+  assert.equal(act1!.depth, '0', '压平后两幕都在顶层');
+});
+
+test('示例：切到 ReviewDemo-3x4（1080×1440）后舞台 3:4、大纲为竖屏分镜且可点选', async () => {
+  await e.page.selectOption('[data-testid=composition-select]', 'ReviewDemo-3x4');
+  await e.page.waitForTimeout(1200);
+  // 等待序列扫描结束（遮罩出现窗口可短于等待，出现后才等它消失）。
+  const scanning = await e.page
+    .waitForSelector('[data-testid=sequence-scan]', {timeout: 1500})
+    .then(() => true)
+    .catch(() => false);
+  if (scanning) {
+    await e.page.waitForSelector('[data-testid=sequence-scan]', {state: 'detached', timeout: 30000});
+  }
+
+  const topbar = (await e.page.textContent('.topbar__readout')) ?? '';
+  assert.match(topbar, /\/ 300/, `3:4 合成应为 300 帧：${topbar}`);
+  const stage = await e.stage();
+  assert.ok(Math.abs(stage.width / stage.height - 1080 / 1440) < 0.02, '舞台不是 3:4');
+  assert.equal(await e.page.getAttribute('[data-composition-width]', 'data-composition-width'), '1080');
+
+  await e.page.click('[data-testid=nav-tab-outline]');
+  await e.page.waitForTimeout(300);
+  const labels = await e.page.$$eval('[data-testid=outline-sequence] .outline__label', (nodes) =>
+    nodes.map((n) => (n.textContent ?? '').trim()),
+  );
+  for (const name of ['3x4-开场标题', '3x4-核心指标', '3x4-收束']) {
+    assert.ok(labels.includes(name), `3:4 大纲缺 ${name}：${JSON.stringify(labels)}`);
+  }
+  assert.ok(!labels.includes('<AbsoluteFill>'), `透明包装壳不得进入大纲：${JSON.stringify(labels)}`);
+
+  // 点选第一幕：跳到其起帧 0（点序列行会暂停播放）。
+  const act1Row = e.page
+    .locator('[data-testid=outline-sequence]')
+    .filter({has: e.page.locator('.outline__label', {hasText: /^3x4-开场标题$/})});
+  assert.equal(await act1Row.count(), 1, '3:4 大纲缺第一幕行');
+  await act1Row.click();
+  await e.page.waitForTimeout(400);
+  assert.equal(await currentFrame(e), 0, '点 3:4 第一幕应跳到起帧 0');
+
+  // 切回 16:9，避免影响后续用例的默认合成假设（并等序列重新扫描完成）。
+  await e.page.selectOption('[data-testid=composition-select]', COMP);
+  await e.page.waitForTimeout(1200);
+  const rescanning = await e.page
+    .waitForSelector('[data-testid=sequence-scan]', {timeout: 1500})
+    .then(() => true)
+    .catch(() => false);
+  if (rescanning) {
+    await e.page.waitForSelector('[data-testid=sequence-scan]', {state: 'detached', timeout: 30000});
+  }
+  await e.page.waitForTimeout(500);
 });
 
 test('示例：底部两条序列块为 Act1-深海浮游 90 帧、Act2-机械剖面 300 帧', async () => {

@@ -2,6 +2,7 @@ import React from 'react';
 import {AbsoluteFill, Composition, Sequence, interpolate, registerRoot, useCurrentFrame} from 'remotion';
 import {Act1} from './Act1.tsx';
 import {Act2} from './Act2.tsx';
+import {PORTRAIT_TOTAL_FRAMES, ReviewDemo3x4} from './ReviewDemo3x4.tsx';
 
 /** 审阅工作台示例：第一幕 3 秒（90 帧 @30fps）+ 第二幕 10 秒（300 帧），合计 390 帧。
  *
@@ -70,6 +71,16 @@ export const Root: React.FC = () => (
       fps={30}
       width={1920}
       height={1080}
+    />
+
+    {/* 3:4 竖屏审阅示例：1080×1440 · 30fps · 300 帧（三幕 Series）。 */}
+    <Composition
+      id="ReviewDemo-3x4"
+      component={ReviewDemo3x4}
+      durationInFrames={PORTRAIT_TOTAL_FRAMES}
+      fps={30}
+      width={1080}
+      height={1440}
     />
   </>
 );

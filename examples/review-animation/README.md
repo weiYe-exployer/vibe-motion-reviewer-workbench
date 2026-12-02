@@ -1,9 +1,18 @@
 # review-animation · 审阅工作台示例项目
 
-一个**自包含**的两幕 Remotion 动画，专门用来演示与验证审阅工作台：
+一个**自包含**的 Remotion 示例工程，专门用来演示与验证审阅工作台：
 逐帧看片 → 点选元素 → 把意见钉到「帧 + 元素 + 源码位置」。
 
-题材为原创（深海浮游 / 机械剖面），与任何外部项目无关。
+工程内有两个合成：
+
+| 合成 ID | 画幅 | 内容 |
+|---|---|---|
+| `ReviewDemo-16x9` | 1920×1080（16:9） | 两幕：深海浮游 / 机械剖面（本文 §1–§6 详述） |
+| `ReviewDemo-3x4` | 1080×1440（3:4 竖屏） | 三幕：开场标题 / 核心指标 / 收束（见 §9） |
+
+默认打开 `ReviewDemo-16x9`（非 `Scene-` 优先 + `-16x9` 次序提示），可在顶部合成下拉切换到竖屏合成。
+
+题材为原创（深海浮游 / 机械剖面 / 竖屏数据卡片），与任何外部项目无关。
 
 ---
 
@@ -44,10 +53,11 @@ examples/review-animation/
 ├── tsconfig.json     # 独立 typecheck
 ├── timeline.json     # v0.3.0 遗留文件：v0.4.0 起工作台不再读取（保留在磁盘）
 └── src/
-    ├── index.tsx     # registerRoot + 合成 + 两幕 Sequence
-    ├── Act1.tsx      # 第一幕
-    ├── Act2.tsx      # 第二幕
-    └── random.ts     # 固定 seed 的确定性伪随机（mulberry32）
+    ├── index.tsx          # registerRoot + 两个 Composition
+    ├── Act1.tsx           # 16:9 第一幕
+    ├── Act2.tsx           # 16:9 第二幕
+    ├── ReviewDemo3x4.tsx  # 3:4 竖屏合成（三幕 Series）
+    └── random.ts          # 固定 seed 的确定性伪随机（mulberry32）
 ```
 
 **为什么没有自己的 `node_modules`**：Node 的模块解析会从 `examples/review-animation/src` 逐级向上找到仓库根的 `node_modules`，所以不需要额外安装，也不需要软链。
@@ -78,7 +88,7 @@ node bin/vibe-review.mjs examples/review-animation --no-open
 
 | 操作 | 结果 |
 |---|---|
-| 合成下拉 | 只有一个 `ReviewDemo-16x9 · 1920×1080 · 390f` |
+| 合成下拉 | `ReviewDemo-16x9 · 1920×1080 · 390f`（默认）与 `ReviewDemo-3x4 · 1080×1440 · 300f` |
 | 时间轴 | 两条原生序列块（`Act1-深海浮游` 0–89 / `Act2-机械剖面` 90–389） |
 | 拖到 ~45 帧 | 第一幕：深蓝、粒子、脉冲信标 |
 | 拖到 ~240 帧 | 第二幕：黑底、齿轮、指针 |
@@ -199,3 +209,47 @@ npx tsc --noEmit -p examples/review-animation/tsconfig.json
 3. **不使用 `@remotion/three` 或任何 3D**：保持依赖最小，只依赖 `remotion` + `react`。
 4. **`public/` 为空**：没有图片/音频素材，所有画面由 SVG + HTML 生成。
 5. **示例不参与根测试套件**：`test/` 下的夹具是独立的 `test/fixtures/`，两者互不影响。
+
+---
+
+## 9. 竖屏合成 `ReviewDemo-3x4`
+
+用同一份示例工程验证「任意画幅 + 竖屏自适应舞台 + 原生序列树 + 元素点选」。
+在顶部合成下拉里切到 `ReviewDemo-3x4` 即可，无需额外参数。
+
+| 项 | 值 |
+|---|---|
+| 合成 ID | `ReviewDemo-3x4` |
+| 画幅 | 1080×1440（精确 3:4 竖屏） |
+| 帧率 | 30 fps |
+| 总帧数 | 300（10 秒） |
+| 依赖 | 同上，无新增 npm 依赖、无外部素材、无网络 |
+
+结构用 Remotion 原生 `<Series>` 组织，序列树里会出现 `<Series>` 节点和三个具名子序列：
+
+| 序列 | 绝对窗口 | 内容 |
+|---|---|---|
+| `3x4-开场标题` | `[0, 90)` | 中轴呼吸光柱 + 旋转虚线环 + 弹簧上浮标题 |
+| `3x4-核心指标` | `[90, 210)` | 环形进度 + 递增百分比 + 五组柱状对比 |
+| `3x4-收束` | `[210, 300)` | 旋转菱形标记 + 扫描线 + 收束标语 |
+
+稳定点选目标（`data-review-id`，合成坐标）：
+
+| 目标 | 合成坐标 | 期望指纹 |
+|---|---|---|
+| 中轴光柱 | (540, 500) | `dataReviewId: p3x4-beam`，`tagName: rect` |
+| 旋转虚线环 | (330, 372) | `dataReviewId: p3x4-ring`，`tagName: circle`（外圈半径固定，任意帧都命中） |
+| 主标题 | (540, 720) | `dataReviewId: p3x4-title`，`text` 含「竖屏叙事」 |
+| 副标题 | (540, 830) | `dataReviewId: p3x4-subtitle`，`text` 含「1080×1440」 |
+| 环形进度 | (540, 170) | `dataReviewId: p3x4-ring-progress`（第二幕，帧 ≥ 90） |
+| 指标数值 | (540, 370) | `dataReviewId: p3x4-metric-value`，`text` 含 `%` |
+| 柱状单根 | (684, 1000) | `dataReviewId: p3x4-bar-3`（第四根，琥珀色）；五根中心 x 依次 252 / 396 / 540 / 684 / 828 |
+| 收束标记 | (540, 520) | `dataReviewId: p3x4-outro-mark`（第三幕，帧 ≥ 210） |
+| 收束标题 | (540, 760) | `dataReviewId: p3x4-outro-title`，`text` 含「保持节奏」 |
+
+> 第二幕圆环只有 16px 描边，数值文字已收在环内，不会盖住描边；进度弧随帧增长，
+> 帧 150 时已接近满环，因此环上任意一点都会命中 `p3x4-ring-progress`。
+> 未绘制段（如帧 95 的环底部）才命中底色轨道 `p3x4-ring-track`。
+
+> 画面中所有坐标都是竖屏合成坐标；工作台舞台按画幅等比缩放，点选时按
+> `data-composition-width` 换算，与 16:9 合成一致。

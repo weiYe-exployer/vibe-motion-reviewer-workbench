@@ -22,6 +22,7 @@ import {
   sortNodes,
   ladder,
   groupByDepth,
+  displayableNodes,
   prevLadderTarget,
   nextLadderTarget,
   type RawSequence,
@@ -377,6 +378,118 @@ test('S-U17b 媒体节点：kind=media、不进入命中路径，最内层回退
   assert.equal(media.kind, 'media');
   const path = hitPath(nodes, 20);
   assert.deepEqual(path.map((n) => n.name), ['Act'], '媒体不参与链');
+});
+
+// ---------------------------------------------------------------- S-U17c…S-U17f 透明包装壳压平
+
+test('S-U17c <AbsoluteFill> 默认压平：自身 showInTimeline=false，子序列 depth 上移且窗口不变', () => {
+  const wrapped = buildNodes(
+    tree([
+      raw({displayName: '<AbsoluteFill>', from: 0, duration: 100}),
+      raw({displayName: 'Act1', from: 0, duration: 90, parentName: '<AbsoluteFill>'}),
+      raw({displayName: 'Act2', from: 90, duration: 10, parentName: '<AbsoluteFill>'}),
+    ]),
+    COMP,
+  );
+  const wrapper = byName(wrapped, '<AbsoluteFill>');
+  assert.equal(wrapper.showInTimeline, false, '透明包装壳必须按 showInTimeline=false 参与展示');
+  assert.equal(wrapper.kind, 'sequence', '结构性名字仍按 sequence 处理');
+
+  const act1 = byName(wrapped, 'Act1');
+  const act2 = byName(wrapped, 'Act2');
+  assert.equal(act1.depth, 0, '压平后子序列层级回到 0');
+  assert.equal(act2.depth, 0);
+  assert.deepEqual(act1.hiddenAncestors, ['<AbsoluteFill>'], '记录被压平的隐藏祖先');
+  assert.ok(act1.key.startsWith('<AbsoluteFill>#0/'), `结构键仍保留父链：${act1.key}`);
+  assert.equal(act1.structuralParentKey, wrapper.key, '结构父键仍指向包装壳（局部帧用）');
+
+  // 窗口继承：与「没有包装壳」的平级树完全一致。
+  const flat = buildNodes(
+    tree([
+      raw({displayName: 'Act1', from: 0, duration: 90}),
+      raw({displayName: 'Act2', from: 90, duration: 10}),
+    ]),
+    COMP,
+  );
+  const flatAct1 = byName(flat, 'Act1');
+  assert.equal(act1.absFrom, flatAct1.absFrom);
+  assert.equal(act1.absDuration, flatAct1.absDuration);
+  assert.equal(localOf(wrapped, act1.key, 45), localOf(flat, flatAct1.key, 45), '局部帧映射不变');
+
+  // 大纲/时间轴/阶梯只看到两个真实分镜。
+  assert.deepEqual(
+    displayableNodes(wrapped).map((n) => n.name).sort(),
+    ['Act1', 'Act2'],
+  );
+});
+
+test('S-U17d 媒体包装壳（<Img>/<Video>/<Audio> 与 type=image|video|audio）默认压平', () => {
+  const cases: Array<{name: string; type: RawSequence['type']}> = [
+    {name: '<Img>', type: 'image'},
+    {name: '<Video>', type: 'video'},
+    {name: '<Audio>', type: 'audio'},
+    {name: 'cover.png', type: 'image'},
+    {name: 'clip.mp4', type: 'video'},
+    {name: 'bgm.mp3', type: 'audio'},
+    // 注册表 `type` 仍是 `sequence` 时，按默认名识别（另一条判定路径）。
+    {name: '<Img>', type: 'sequence'},
+    {name: '<Video>', type: 'sequence'},
+    {name: '<Audio>', type: 'sequence'},
+  ];
+  for (const c of cases) {
+    const nodes = buildNodes(
+      tree([raw({displayName: c.name, type: c.type, from: 10, duration: 20})]),
+      COMP,
+    );
+    const node = nodes[0];
+    assert.equal(node.showInTimeline, false, `${c.name}（type=${c.type}）应默认压平`);
+    assert.deepEqual(displayableNodes(nodes), [], `${c.name} 不得进入大纲/时间轴`);
+  }
+  // `type` 非 `sequence` 时 kind 为 media；仅靠默认名识别时 kind 保持 sequence。
+  assert.equal(
+    buildNodes(tree([raw({displayName: 'cover.png', type: 'image'})]), COMP)[0].kind,
+    'media',
+  );
+  assert.equal(
+    buildNodes(tree([raw({displayName: '<Img>', type: 'sequence'})]), COMP)[0].kind,
+    'sequence',
+  );
+});
+
+test('S-U17e 媒体包装下的子序列上移：窗口与局部时钟保持结构父链', () => {
+  const nodes = buildNodes(
+    tree([
+      raw({displayName: '<Video>', type: 'video', from: 20, duration: 60}),
+      raw({displayName: 'Overlay', from: 10, duration: 20, parentName: '<Video>'}),
+    ]),
+    COMP,
+  );
+  const overlay = byName(nodes, 'Overlay');
+  assert.equal(overlay.depth, 0, '媒体壳被压平后子序列回到 0 层');
+  assert.deepEqual(overlay.hiddenAncestors, ['<Video>']);
+  assert.equal(overlay.absFrom, 30, '子窗口 = 媒体壳起点 + from');
+  assert.equal(overlay.absDuration, 20);
+  assert.equal(localOf(nodes, overlay.key, 35), 5, '局部帧仍按结构父链换算');
+  assert.deepEqual(displayableNodes(nodes).map((n) => n.name), ['Overlay']);
+});
+
+test('S-U17f 用户显式命名的序列不被误压平（含 <AbsoluteFill name="CustomBg">）', () => {
+  const nodes = buildNodes(
+    tree([
+      raw({displayName: 'CustomBg', from: 0, duration: 100}),
+      raw({displayName: 'Child', from: 10, duration: 20, parentName: 'CustomBg'}),
+      raw({displayName: 'Plain', from: 0, duration: 50}),
+    ]),
+    COMP,
+  );
+  const custom = byName(nodes, 'CustomBg');
+  assert.equal(custom.showInTimeline, true, '显式命名的 <AbsoluteFill> 不是透明壳');
+  assert.equal(byName(nodes, 'Child').depth, 1, '显式命名的父保留层级');
+  assert.equal(byName(nodes, 'Plain').showInTimeline, true);
+  assert.deepEqual(
+    displayableNodes(nodes).map((n) => n.name).sort(),
+    ['Child', 'CustomBg', 'Plain'],
+  );
 });
 
 // ---------------------------------------------------------------- S-U18 命中路径

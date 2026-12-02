@@ -15,6 +15,24 @@
 const EPS = 1e-6;
 const KEY_MAX = 200;
 
+/**
+ * 结构性透明包装壳：Remotion 自动注册、不属于用户分镜的布局/媒体节点。
+ *
+ * - `<AbsoluteFill>` 是布局包装（内部注册 `name="<AbsoluteFill>"` 的隐式序列）；
+ * - `<Img>` / `<Video>` / `<Audio>` 是媒体包装，注册表里 `type` 为
+ *   `image` / `video` / `audio`。
+ *
+ * 它们默认按透明壳压平：自身不进大纲/时间轴/面包屑/阶梯，子序列上移一层。
+ * 用户显式命名的 `<AbsoluteFill name="MyBg">` 的 `displayName` 是 `MyBg`，
+ * 不在本集合内，因此保留原有展示行为。
+ */
+const IMPLICIT_WRAPPER_NAMES = new Set(['<AbsoluteFill>', '<Img>', '<Video>', '<Audio>']);
+
+function isImplicitWrapper(raw: RawSequence): boolean {
+  if (raw.type !== 'sequence') return true;
+  return IMPLICIT_WRAPPER_NAMES.has(normalizeName(raw.displayName));
+}
+
 export type SequenceKind = 'sequence' | 'series' | 'media';
 
 /** 注册表原始序列（`TSequence` 的本工作台子集）。 */
@@ -364,9 +382,13 @@ export function buildNodes(
   };
   assignKeys(null);
 
-  // 显示层级：隐藏节点与媒体节点压平，深度按可见祖先计算。
+  // 显示层级：隐藏节点、媒体节点与透明包装壳压平，深度按可见祖先计算。
+  // 透明包装壳（`<AbsoluteFill>` / 媒体包装）与 `showInTimeline === false` 同语义：
+  // 自身不展示，子序列上移一层，窗口与局部时钟仍走 `structuralParentKey`。
   const displayable = (temp: Temp): boolean =>
-    temp.raw.showInTimeline !== false && temp.kind !== 'media';
+    temp.raw.showInTimeline !== false &&
+    temp.kind !== 'media' &&
+    !isImplicitWrapper(temp.raw);
 
   const assignDisplay = (temp: Temp): void => {
     let ancestor = temp.parentId ? byId.get(temp.parentId) ?? null : null;
@@ -397,7 +419,11 @@ export function buildNodes(
     id: temp.id,
     name: temp.name,
     kind: temp.kind,
-    showInTimeline: temp.raw.showInTimeline !== false,
+    // 透明包装壳（`<AbsoluteFill>` / 媒体包装）按 `showInTimeline === false` 的语义
+    // 参与展示判定：所有下游（大纲/时间轴/面包屑/阶梯/命中路径）只看这一个字段，
+    // 因此壳子不会泄漏到任何一处，其子序列已在上面压平到最近的可见祖先。
+    showInTimeline:
+      temp.raw.showInTimeline !== false && !isImplicitWrapper(temp.raw),
     hiddenAncestors: temp.hiddenAncestors,
     depth: temp.depth,
     parentKey: temp.parentKey,
@@ -529,10 +555,12 @@ export function hitPath(nodes: readonly SequenceNode[], abs: number): SequenceNo
 const IMPLICIT_NAMES = new Set(['<AbsoluteFill>']);
 
 /**
- * 可见序列（大纲/时间轴/阶梯共用）：排除隐藏与媒体。
+ * 可见序列（大纲/时间轴/阶梯共用）：排除隐藏、媒体与透明包装壳。
  *
- * 隐式 `<AbsoluteFill>` 只有在**包含真实序列**时才展示（N-E12）；一个只有
- * 隐式包装、没有任何用户 `<Sequence>` 的合成应视为「零序列」，回退单轨。
+ * `<AbsoluteFill>` / 媒体包装已在建节点时按 `showInTimeline === false` 压平，
+ * 因此这里的第一道过滤就足以把它们挡在大纲、时间轴、面包屑与阶梯之外；
+ * 其子序列已经上移到最近的可见祖先。`IMPLICIT_NAMES` 仅作最后一道防线，
+ * 防止外部传入的节点绕过建节点阶段。
  */
 export function displayableNodes(nodes: readonly SequenceNode[]): SequenceNode[] {
   const base = nodes.filter(
