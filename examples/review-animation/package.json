@@ -1,0 +1,7 @@
+{
+  "name": "review-animation",
+  "private": true,
+  "version": "0.1.0",
+  "description": "自包含两幕 Remotion 示例：用于审阅工作台的预览与 E2E 验证",
+  "type": "module"
+}
