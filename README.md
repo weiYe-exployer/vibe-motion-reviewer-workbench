@@ -2,12 +2,37 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A local review workbench for Remotion compositions. Play or scrub frame by frame, click an element on screen, and pin a note to the exact frame, element instance, and JSX definition — then hand the feedback file to an AI agent to fix.
+**A visual review workbench for Remotion animations — built for the AI-assisted iteration loop.**
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Node.js >= 22.18](https://img.shields.io/badge/node-%3E%3D22.18-brightgreen.svg)
 ![Remotion 4.0.544](https://img.shields.io/badge/remotion-4.0.544-0b84ff.svg)
 ![Tests: 655 passing](https://img.shields.io/badge/tests-655%20passing-brightgreen.svg)
+
+## Why This Exists (Not Remotion Studio)
+
+When you build or refine Remotion animations with AI coding agents (Claude Code, Codex, Cursor, etc.), **describing fine-grained visual tweaks in plain text is painful and error-prone**:
+
+> *"Around 4 seconds, make that small gear spin a bit slower and brighten the stroke on the right card."*
+
+The AI has to guess **which exact frame**, **which SVG/HTML instance**, and **which JSX line** you mean — leading to wasted iterations and accidental edits.
+
+**`vibe-motion-reviewer-workbench` is NOT a replacement for Remotion Studio.** It is a lightweight, read-only **review workbench** layered on top of Remotion's native runtime so you can point directly at what needs changing and hand machine-precise instructions to your AI agent:
+
+| | Remotion Studio | `vibe-motion-reviewer-workbench` |
+| --- | --- | --- |
+| **Primary job** | Authoring, previewing, and rendering Remotion videos | **Visual review & AI-agent feedback handoff** |
+| **How you give feedback** | Manually inspect frames and describe changes in chat | **Click any HTML/SVG element on a frame** → auto-pins exact frame, element instance, and JSX `file:line:column` |
+| **Output** | Rendered video files | Structured `review/feedback.json` + human/agent-ready `review/feedback.md` + HTTP completion-receipt API |
+| **Source safety** | Full studio environment | **100% read-only** on the reviewed project's source code (`127.0.0.1` loopback only) |
+
+## Live Preview
+
+![Vibe Motion Reviewer Workbench Demo](assets/workbench-demo.gif)
+
+| Frame-accurate picking & exact JSX anchor (16:9) | Arbitrary aspect ratios & composition tree (3:4 portrait) |
+| :---: | :---: |
+| ![16:9 element picking and JSX anchor](assets/workbench-16x9-picking.png) | ![3:4 portrait composition and directory tree](assets/workbench-3x4-portrait.png) |
 
 ## Highlights
 
