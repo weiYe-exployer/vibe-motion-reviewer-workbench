@@ -28,11 +28,11 @@
 
 ## 实机效果预览
 
-![审阅工作台实机操作演示](assets/workbench-demo.gif)
+![审阅工作台实机操作演示](https://raw.githubusercontent.com/weiYe-exployer/vibe-motion-reviewer-workbench/main/assets/workbench-demo.gif)
 
 | 16:9 逐帧点选、原生序列大纲与精确 JSX 锚定 | 3:4 竖屏任意画幅适配与合成目录树 |
 | :---: | :---: |
-| ![16:9 元素点选与精确 JSX 源码定位](assets/workbench-16x9-picking.png) | ![3:4 竖屏画幅与合成目录树](assets/workbench-3x4-portrait.png) |
+| ![16:9 元素点选与精确 JSX 源码定位](https://raw.githubusercontent.com/weiYe-exployer/vibe-motion-reviewer-workbench/main/assets/workbench-16x9-picking.png) | ![3:4 竖屏画幅与合成目录树](https://raw.githubusercontent.com/weiYe-exployer/vibe-motion-reviewer-workbench/main/assets/workbench-3x4-portrait.png) |
 
 ## 核心亮点
 
@@ -45,9 +45,17 @@
 - **面向 Agent 的 HTTP API**：分视图读取、待办交接文档、完成回执与重开，并通过 `expectedRevision` 做乐观并发校验。
 - **本地只读安全边界**：服务只绑定 `127.0.0.1`，写请求校验 `Host` 与 `Origin`，拦截路径与符号链接穿越，从不写入被审工程的源码。
 
-## 在 AI Agent 中安装为 Skill / 插件
+## 新手快速上手指南
 
-安装仓库内置的 [`vibe-review`](skills/vibe-review/SKILL.md) Skill 后，你的 AI 编程助手就能在对话中自动启动审阅工作台、读取精确到 JSX 行列的待修复意见、修改 Remotion 源码并提交完成回执。
+**环境前提：**
+- **Node.js 22.18 或更高版本**
+- 一个已有的 **Remotion** 动画工程（已安装项目自身依赖）
+
+不需要克隆本仓库、也不需要手动编译，按你的使用习惯任选一种方式即可开始：
+
+### 方式一：装进 AI Agent 对话使用（最推荐）
+
+只需安装一次仓库内置的 [`vibe-review`](skills/vibe-review/SKILL.md) Skill，之后全程在对话里就能完成「启动审阅 → 点选提意见 → AI 精准改代码 → 自动回执关闭」。
 
 **通用 Agent Skills 安装（支持 Claude Code、Codex、Cursor、Antigravity 等）：**
 
@@ -62,51 +70,107 @@ npx skills add weiYe-exployer/vibe-motion-reviewer-workbench
 /plugin install vibe-review
 ```
 
-安装完成后，在任意 Remotion 工程中直接对话即可：
-- *“打开审阅工作台，我要审一下这个动画”*
-- *“读取待修复的审阅意见并按要求修改代码”*
+**日常使用三步闭环（在任意 Remotion 工程里）：**
+1. 对 AI 说：**“帮我打开审阅工作台，我要审一下这个动画”** → AI 自动在后台运行 `npx -y vibe-motion-reviewer-workbench .` 并把本地链接发给你；
+2. 打开浏览器，通过左侧原生序列树或底部时间轴跳到目标镜头，按 `E`（或点「点选」），直接点击画面上的问题元素，写下修改意见并保存；
+3. 回到对话框对 AI 说：**“读取待修复的审阅意见并按要求修改代码”** → AI 自动读取精确到帧号、元素实例和 JSX `文件:行:列` 的意见，改完源码并自检后，自动调用回执接口把意见置为「已修改」。
 
-## 快速开始
+### 方式二：命令行直接使用（免克隆）
 
-需要 Node.js 22.18 或更高版本。
+**免安装直接运行（适合尝鲜）：**
 
 ```sh
+npx -y vibe-motion-reviewer-workbench /path/to/your-remotion-project
+```
+
+*（首次运行 `npx` 会下载并缓存 `@remotion/bundler` 等依赖，大约需要几十秒，缓存后再次启动会快很多。）*
+
+**全局安装（适合高频日常使用，启动更快）：**
+
+```sh
+npm install -g vibe-motion-reviewer-workbench
+vibe-review /path/to/your-remotion-project
+```
+
+启动后自动打开浏览器。每条保存的意见都会自动写入被审项目的 `<项目目录>/review/feedback.json` 与 `review/feedback.md`，可直接交给任意 AI 助手处理。
+
+### 方式三：体验内置示例工程（从源码运行）
+
+手头暂时没有 Remotion 工程？直接克隆仓库运行内置的双画幅示例即可体验全部功能：
+
+```sh
+git clone https://github.com/weiYe-exployer/vibe-motion-reviewer-workbench.git
+cd vibe-motion-reviewer-workbench
 npm ci
 npm run build
 node bin/vibe-review.mjs examples/review-animation
 ```
-
-CLI 会打印实际的本地地址并打开浏览器。内置示例无需 `--timeline`，也无需额外准备：
 
 | 合成 ID | 画幅 | 内容 |
 | --- | --- | --- |
 | `ReviewDemo-16x9` | 1920×1080，390 帧 @30fps | 两幕：深海浮游 / 机械剖面 |
 | `ReviewDemo-3x4` | 1080×1440，300 帧 @30fps | 用 `<Series>` 组织的三幕：开场标题 / 核心指标 / 收束 |
 
-默认打开 `ReviewDemo-16x9`，可在顶部合成下拉切换到竖屏合成。点选目标与坐标见[示例说明](examples/review-animation/README.md)。
+默认打开 `ReviewDemo-16x9`，可在左侧「合成目录」或顶部下拉框一键切换到 `ReviewDemo-3x4` 竖屏合成。点选目标见[示例说明](examples/review-animation/README.md)。
 
-审阅自己的工程时，传入该工程目录：
+**常用快捷键**：`Space` 播放/暂停，`←` / `→` ±1 帧，`Shift` + 方向键 ±15 帧，`E` 切换点选模式，`Esc` 退出点选。
 
-```sh
-node bin/vibe-review.mjs /path/to/remotion-project
+## 实现原理（How It Works）
+
+传统改动画靠自然语言描述（“第 4 秒左边那个小齿轮”），AI 只能靠猜；本工作台的核心思路是：**在完全不改动被审项目源码的前提下，把你在画面上的一次点击，翻译成 AI 可以直接定位并修改的结构化代码上下文**。
+
+```text
+  [1] 只读构建期源码映射                   [2] 画面点击精确命中
+      JSX dev-runtime shim + Babel AST        视口坐标 → 合成逻辑坐标
+      生成 JSX 定义表（file:line:col）         HTML/SVG 命中 + 元素指纹
+                     │                                     │
+                     └──────────────┬──────────────────────┘
+                                    ▼
+  [3] 结构化落盘（review/feedback.json + review/feedback.md）
+      合成 ID + 精确帧号 + 原生 <Sequence> + 元素实例指纹 + JSX 起止行列
+                                    │
+                                    ▼
+  [4] AI 读取待办 → 精准修改目标 JSX → POST /api/feedback/:id/complete 回执
 ```
 
-快捷键：`Space` 播放/暂停，`←` / `→` ±1 帧，`Shift` + 方向键 ±15 帧，`E` 切换点选模式，`Esc` 退出点选。
+1. **构建期只读 JSX 定义提取（不改源码一字节）**
+   启动预览时，工作台在独立本地缓存中打包被审 Remotion 工程，并通过自定义 JSX dev-runtime shim 与 Babel AST 扫描生成一份 **JSX 定义表（JSX Definition Manifest）**，把每个渲染节点映射回项目相对路径的 `file`、`startLine:startCol`、`endLine:endCol` 及稳定作用域证据，**整个过程对被审源码 100% 只读**。
+2. **直接复用 Remotion 原生运行时（零配置）**
+   工作台不另造时间轴格式，而是直接复用 `@remotion/player` 与 Remotion 内部运行时注册表：通过 `CompositionManager` 读取任意画幅合成与多级 `<Folder>` 目录树，通过 `TimelineSequenceObserverContext` 采集原生 `<Series>` / `<Sequence>` 序列树（自动压平 `<AbsoluteFill>` 与媒体包装壳）。
+3. **画面点选与多实例消歧**
+   开启点选模式（`E`）后，点击画面上任意可见的 HTML 或 SVG 节点（`<circle>`、`<path>`、`<rect>`、`<text>`、`<tspan>` 等），命中层会将点击坐标换算到合成逻辑坐标系、自动跳过全屏背景，并采集完整的**元素指纹**（`tag`、`data-review-id`、`cssPath`、合成坐标 `bbox`、文本预览与同作用域候选摘要）。即使同一行 JSX 经 `.map()` 渲染出多个同构元素，也能准确区分你点的是哪一个实例。
+4. **结构化信息交接给 AI，并在读时自动复核**
+   每条意见原子写入 `<项目>/review/feedback.json`（唯一真值），同时派生出人机可读的 `review/feedback.md` 与 `GET /api/feedback/handoff.md`。下面是一次点击后，AI 实际拿到的结构化上下文示例：
 
-## 工作流概览
-
+```json
+{
+  "id": "n_01",
+  "status": "open",
+  "revision": 1,
+  "compositionId": "ReviewDemo-16x9",
+  "frameAnchor": {
+    "absoluteFrame": 150,
+    "fps": 30,
+    "shotId": "seq:<AbsoluteFill>#0/Act2-机械剖面#0",
+    "shotRelativeFrame": 60
+  },
+  "fingerprint": {
+    "tag": "circle",
+    "bbox": { "x": 470, "y": 330, "width": 300, "height": 300 },
+    "cssPath": "svg:nth-child(1) > g:nth-child(4) > circle:nth-child(1)"
+  },
+  "jsxAnchor": {
+    "file": "src/Act2.tsx",
+    "startLine": 29,
+    "startCol": 7,
+    "endLine": 29,
+    "endCol": 90
+  },
+  "text": "主齿轮旋转节奏略快，建议调慢 15% 并增强高光描边对比度"
+}
 ```
-浏览器审阅  →  review/feedback.json（唯一真值）  →  Agent 读取意见
-           →  review/feedback.md（派生投影）      →  Agent 修改代码
-           →  POST /api/feedback/:id/complete（回执）  →  意见置为已修改
-```
 
-1. **审阅**：拖到目标帧，添加整帧意见，或点选元素把意见锚定到元素。
-2. **落盘**：意见写入被审工程的 `review/feedback.json`，`review/feedback.md` 由它全量派生。
-3. **修复**：Agent 读取意见（JSON、Markdown 或 HTTP API），改完代码后带着开始处理时的版本号提交完成回执。
-4. **复核**：意见变为 `fixed` 并移出待办；修复不对时审阅者可重开。
-
-`feedback.json` 保持顶层数组，旧意见原样可读。交接始终是单条显式动作，读取列表或生成 Markdown 都不会把意见标记为已交接。
+AI 根据这份结构化信息直接定位到 `src/Act2.tsx:29:7` 修改并校验后，带着开始处理时读到的 `expectedRevision` 调用 `POST /api/feedback/:id/complete` 提交完成回执，意见即变为 `fixed` 并移出待办；后续重载预览时，工作台会在读时按最新构建重新校验每条锚点（区分「未变 / 已移动 / 仅格式变化 / 定义已变化 / 需重新点选 / 定位失效」），同时永久保留原始锚点作为历史记录。
 
 ## 命令行参数
 

@@ -28,11 +28,11 @@ The AI has to guess **which exact frame**, **which SVG/HTML instance**, and **wh
 
 ## Live Preview
 
-![Vibe Motion Reviewer Workbench Demo](assets/workbench-demo.gif)
+![Vibe Motion Reviewer Workbench Demo](https://raw.githubusercontent.com/weiYe-exployer/vibe-motion-reviewer-workbench/main/assets/workbench-demo.gif)
 
 | Frame-accurate picking & exact JSX anchor (16:9) | Arbitrary aspect ratios & composition tree (3:4 portrait) |
 | :---: | :---: |
-| ![16:9 element picking and JSX anchor](assets/workbench-16x9-picking.png) | ![3:4 portrait composition and directory tree](assets/workbench-3x4-portrait.png) |
+| ![16:9 element picking and JSX anchor](https://raw.githubusercontent.com/weiYe-exployer/vibe-motion-reviewer-workbench/main/assets/workbench-16x9-picking.png) | ![3:4 portrait composition and directory tree](https://raw.githubusercontent.com/weiYe-exployer/vibe-motion-reviewer-workbench/main/assets/workbench-3x4-portrait.png) |
 
 ## Highlights
 
@@ -45,9 +45,17 @@ The AI has to guess **which exact frame**, **which SVG/HTML instance**, and **wh
 - **Agent-friendly HTTP API** — read views, handoff Markdown, completion receipts, and reopen, with optimistic concurrency via `expectedRevision`.
 - **Local-only, read-only safety** — the server binds to `127.0.0.1`, validates `Host` and `Origin` on writes, blocks path and symlink escapes, and never writes to the reviewed project's source.
 
-## Install as an AI Agent Skill / Plugin
+## Getting Started (For New Users)
 
-Install the bundled [`vibe-review`](skills/vibe-review/SKILL.md) skill so your AI coding agent can automatically launch the workbench, read your JSX-anchored feedback, fix the Remotion code, and post completion receipts.
+**Prerequisites:**
+- **Node.js 22.18 or newer**
+- An existing **Remotion** project (with its own dependencies installed)
+
+No need to clone this repository or build anything manually — pick whichever workflow fits you best:
+
+### Option 1: Use Inside Your AI Agent (Recommended)
+
+Install the bundled [`vibe-review`](skills/vibe-review/SKILL.md) skill once, then drive the entire review-and-fix loop in natural language.
 
 **Universal Agent Skills (Claude Code, Codex, Cursor, Antigravity, etc.):**
 
@@ -62,51 +70,107 @@ npx skills add weiYe-exployer/vibe-motion-reviewer-workbench
 /plugin install vibe-review
 ```
 
-Once installed, simply ask your agent in any Remotion project:
-- *"Open the review workbench for this Remotion project."*
-- *"Read the pending review notes and fix them."*
+**Daily loop in any Remotion project:**
+1. Ask your agent: *"Open the review workbench for this Remotion project."* — the agent launches `npx -y vibe-motion-reviewer-workbench .` and gives you the local URL.
+2. Open the URL in your browser, scrub or jump to any `<Sequence>`, press `E` (or click **Pick**), click the element you want tweaked, write your note, and save.
+3. Tell your agent: *"Read the pending review notes and fix them."* — the agent reads the exact frame, element instance, and JSX `file:line:column`, edits your Remotion code, verifies the build, and posts a completion receipt so the note flips to **fixed** in the workbench.
 
-## Quick Start
+### Option 2: Run Directly from the CLI (Zero Clone)
 
-Requires Node.js 22.18 or newer.
+**One-off run via `npx` (no installation required):**
 
 ```sh
+npx -y vibe-motion-reviewer-workbench /path/to/your-remotion-project
+```
+
+*(The first `npx` run downloads and caches `@remotion/bundler` and other dependencies, which may take ~20–40 seconds; subsequent runs start quickly.)*
+
+**Global install (faster for frequent daily use):**
+
+```sh
+npm install -g vibe-motion-reviewer-workbench
+vibe-review /path/to/your-remotion-project
+```
+
+Your browser opens automatically. Every note you save is written to `<your-project>/review/feedback.json` and `<your-project>/review/feedback.md`, ready to hand off to any AI agent.
+
+### Option 3: Try the Built-in Example (From Source)
+
+Want to try the workbench without preparing a Remotion project first? Clone this repo and launch the bundled two-composition example:
+
+```sh
+git clone https://github.com/weiYe-exployer/vibe-motion-reviewer-workbench.git
+cd vibe-motion-reviewer-workbench
 npm ci
 npm run build
 node bin/vibe-review.mjs examples/review-animation
 ```
-
-The CLI prints the local address and opens your browser. The bundled example needs no `--timeline` and no extra setup:
 
 | Composition | Size | Content |
 | --- | --- | --- |
 | `ReviewDemo-16x9` | 1920×1080, 390 frames @30fps | Two acts: deep-sea drift, then a mechanical cross-section |
 | `ReviewDemo-3x4` | 1080×1440, 300 frames @30fps | Three acts built with `<Series>`: title, metrics, outro |
 
-The default composition is `ReviewDemo-16x9`; switch to the portrait one from the composition dropdown. See [the example guide](examples/review-animation/README.md) for pick targets and coordinates.
+The default composition is `ReviewDemo-16x9`; switch to `ReviewDemo-3x4` from the left **Compositions** sidebar or top dropdown. See [the example guide](examples/review-animation/README.md) for pick targets.
 
-To review your own project, pass its directory:
+**Keyboard shortcuts:** `Space` play/pause, `←` / `→` ±1 frame, `Shift` + arrow ±15 frames, `E` toggle pick mode, `Esc` leave pick mode.
 
-```sh
-node bin/vibe-review.mjs /path/to/remotion-project
+## How It Works
+
+Instead of asking you to describe visual changes in vague prose, the workbench turns a single click on the canvas into a **structured, code-anchored specification** that an AI coding agent can act on deterministically — without ever modifying your project's source files during review.
+
+```text
+  [1] Read-only preview bundle          [2] Click element on canvas
+      JSX dev-runtime shim + Babel AST      Viewport → composition coords
+      builds a JSX Definition Manifest      HTML/SVG hit-test + fingerprint
+                     │                                     │
+                     └──────────────┬──────────────────────┘
+                                    ▼
+  [3] Pin note to exact target (review/feedback.json + review/feedback.md)
+      compositionId + frame + native <Sequence> + element instance + JSX file:line:col
+                                    │
+                                    ▼
+  [4] AI agent reads structured todo → edits exact JSX → POST /api/feedback/:id/complete
 ```
 
-Shortcuts: `Space` play/pause, `←` / `→` ±1 frame, `Shift` + arrow ±15 frames, `E` toggle pick mode, `Esc` leave pick mode.
+1. **Read-only JSX source instrumentation (build time)**
+   When starting the preview, the workbench bundles your Remotion entry into an isolated local cache using a custom JSX dev-runtime shim and Babel AST pass. It builds a **JSX Definition Manifest** mapping rendered DOM/SVG nodes back to their project-relative `file`, `startLine:startCol`, `endLine:endCol`, and stable scope evidence — **without touching a single byte of your source code**.
+2. **Native Remotion runtime integration (no custom timeline files)**
+   The workbench embeds `@remotion/player` and subscribes directly to Remotion's runtime `CompositionManager` (compositions & `<Folder>` trees in any aspect ratio) and `TimelineSequenceObserverContext` (native `<Series>` / `<Sequence>` trees, auto-flattening implicit `<AbsoluteFill>` and media wrappers).
+3. **Precise canvas picking & instance disambiguation**
+   In Pick mode (`E`), clicking any visible HTML or SVG node (`<circle>`, `<path>`, `<rect>`, `<text>`, `<tspan>`, etc.) maps pointer coordinates into composition space, ignores full-frame background layers, and records an **Element Fingerprint** (`tag`, `data-review-id`, `cssPath`, composition `bbox`, text preview, and same-scope candidate summary). Even when a `.map()` renders 10 identical elements from one JSX line, the workbench distinguishes which specific instance you clicked.
+4. **Structured AI handoff & read-time re-verification**
+   Notes are written atomically to `<project>/review/feedback.json` (authoritative) and projected to `review/feedback.md` and `GET /api/feedback/handoff.md`. Here is the structured context the AI agent actually receives for a single click:
 
-## Workflow Overview
-
+```json
+{
+  "id": "n_01",
+  "status": "open",
+  "revision": 1,
+  "compositionId": "ReviewDemo-16x9",
+  "frameAnchor": {
+    "absoluteFrame": 150,
+    "fps": 30,
+    "shotId": "seq:<AbsoluteFill>#0/Act2-机械剖面#0",
+    "shotRelativeFrame": 60
+  },
+  "fingerprint": {
+    "tag": "circle",
+    "bbox": { "x": 470, "y": 330, "width": 300, "height": 300 },
+    "cssPath": "svg:nth-child(1) > g:nth-child(4) > circle:nth-child(1)"
+  },
+  "jsxAnchor": {
+    "file": "src/Act2.tsx",
+    "startLine": 29,
+    "startCol": 7,
+    "endLine": 29,
+    "endCol": 90
+  },
+  "text": "Main gear spins slightly too fast — slow rotation by 15% and increase stroke contrast."
+}
 ```
-review in browser  →  review/feedback.json  (authoritative)  →  agent reads notes
-                   →  review/feedback.md     (derived projection)  →  agent fixes code
-                   →  POST /api/feedback/:id/complete  (receipt)  →  note becomes fixed
-```
 
-1. **Review** — scrub to a frame, either add a whole-frame note or click an element to anchor it.
-2. **Persist** — notes are written to `review/feedback.json` under the reviewed project; `review/feedback.md` is regenerated from it.
-3. **Fix** — an agent reads the notes (JSON, Markdown, or the HTTP API), changes the code, then posts a completion receipt with the revision it started from.
-4. **Verify** — the note moves to `fixed` and out of the todo view. Reviewers can reopen it if the fix is not right.
-
-`feedback.json` stays a top-level array, so older notes remain readable. Handoff is always a single explicit action per note; reading a list or generating Markdown never marks anything as handed off.
+When the AI finishes editing and posts `POST /api/feedback/:id/complete` with `expectedRevision`, the note transitions to `fixed` and leaves the todo queue. On reload, the workbench re-resolves every JSX anchor at read time (`exact`, `moved`, `formatted`, `edited`, `ambiguous`, or `unresolved`) while keeping the original anchor intact as immutable history.
 
 ## CLI Options
 
