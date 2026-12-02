@@ -4,6 +4,17 @@
   "private": true,
   "type": "module",
   "description": "Remotion 成片审阅工作台：逐帧、点选元素、把意见钉到帧+元素+源码位置",
+  "license": "MIT",
+  "keywords": [
+    "remotion",
+    "video",
+    "animation",
+    "review",
+    "workbench",
+    "jsx",
+    "ai-agent",
+    "feedback"
+  ],
   "bin": {
     "vibe-review": "./bin/vibe-review.mjs"
   },

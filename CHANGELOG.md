@@ -1,0 +1,84 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+Nothing yet.
+
+## [0.4.0] - 2026-12-02
+
+Reuse Remotion's native sequence tree and playback controls.
+
+### Added
+
+- Native sequence tree read from `@remotion/player`'s `TimelineSequenceObserverContext`: a controlled scan on composition switch plus continuous snapshot merging drives the left outline, the top breadcrumb, the multi-track timeline, and group/segment jumps.
+- Native playback controls: speed (0.5x / 1x / 1.5x / 2x), global loop, loop locked to the current sequence window, and mute.
+- `ReviewDemo-3x4` example composition (1080×1440, 300 frames, three `<Series>` acts) with pickable `data-review-id` elements.
+- Default flattening of implicit `<AbsoluteFill>` and media wrapper nodes (`<Img>`, `<Video>`, `<Audio>`), so the outline and timeline show only real shots while windows and local clocks stay unchanged. Explicitly named wrappers are not flattened.
+
+### Changed
+
+- New notes anchor as `shotId = "seq:" + structuralKey` and `shotRelativeFrame = frame - sequenceStart`. Legacy `A1` / `S11` anchors remain readable with zero migration and are never marked "needs review".
+
+### Deprecated
+
+- `timeline.json` and `--timeline` are retired. The file stays on disk but is not read or written; `--timeline` is still parsed, prints one deprecation notice, and is ignored.
+
+### Removed
+
+- The self-built `timeline.json` main path and its act/shot concepts, along with the tests and fixtures built on them.
+
+## [0.3.0] - 2026-12-02
+
+Any aspect ratio and left-side navigation.
+
+### Added
+
+- Any positive finite integer aspect ratio (16:9, 3:4, 9:16, 1:1, 21:9, and custom sizes) for rendering, picking, annotation display, and feedback isolation.
+- Collapsible left navigation modeled on Remotion Studio: a composition/folder tree and an act/shot outline in two tabs, a top breadcrumb and aspect badge, act/shot jump controls, and a clickable two-track timeline.
+- Aspect and picking safeguards: overflow guards on `.main` / `.stage`, text picking tolerance scaled to the stage, an 8px minimum visible selection box, front/back-end invalid-size checks, and a `RootBoundary` white-screen fallback.
+
+### Removed
+
+- The 16:9 gate that previously blocked other aspect ratios.
+
+## [0.2.0] - 2026-12-01
+
+Feedback ledger and definition-level source location.
+
+### Added
+
+- Ledger-style note management: edits keep the original ID, fixed notes move to re-check, recurrence links to verified notes, explicit supersede for conflicts, withdraw for handed-off notes, delete gated to un-handed-off new notes, and `todo` / `review` / `history` views with a `handoff.md` that contains only `open` notes.
+- Two-state notes: `open` (not fixed) and `fixed` (fixed). Agents close a note via `POST /api/feedback/:id/complete` with a required `expectedRevision`; reviewers reopen via `POST /api/feedback/:id/reopen`, keeping the receipt and history.
+- Definition-level source location computed at read time with seven states (`exact`, `moved`, `formatted`, `edited`, `ambiguous`, `unresolved`, `structure-unavailable`, `build-unavailable`), based on the element's own stable identity and content evidence.
+- Revision history, handoff events, and agent receipts stored alongside each note in `feedback.json`; unknown fields are preserved on read-back.
+
+### Changed
+
+- `withdrawn` and `superseded` become terminal states. Older workbench versions refuse to read them and keep the original file rather than silently degrading.
+
+## [0.1.0] - 2026-12-01
+
+Local review workbench.
+
+### Added
+
+- CLI that discovers a Remotion entry, builds a development preview, starts a loopback-only server, and opens the browser.
+- Browser workbench: composition selection, play/pause, frame stepping, timeline seeking, frame numbers and timecode.
+- Element picking for visible HTML and SVG nodes, storing an element fingerprint (tag, `data-review-id`, CSS path, bounding box in composition coordinates).
+- Frame anchoring with act/shot association and a review prompt when the anchor changes.
+- Note create/edit/delete and status flow, persisted to `feedback.json` with a derived `feedback.md`.
+- Precise JSX annotations: definition file plus start/end line and column, instance identity, and review prompts when source changes.
+- Local safety: loopback binding, `Host` / `Origin` validation, write-path and symlink checks, and read-only access to reviewed source.
+- Bundled two-act Remotion example (390 frames @30fps) used for manual checks and end-to-end tests.
+
+[Unreleased]: /compare/v0.4.0...HEAD
+[0.4.0]: /compare/v0.3.0...v0.4.0
+[0.3.0]: /compare/v0.2.0...v0.3.0
+[0.2.0]: /compare/v0.1.0...v0.2.0
+[0.1.0]: /releases/tag/v0.1.0
+

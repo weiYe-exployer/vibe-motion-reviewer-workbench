@@ -12,7 +12,7 @@ npm run build
 npx playwright install chromium
 ```
 
-使用[内置示例](examples/review-animation/README.md)手工检查界面。涉及意见写入的自动化测试应使用唯一的临时目录，和日常审阅的反馈隔离。
+使用[内置示例](examples/review-animation/README.md)手工检查界面。示例包含两个合成：`ReviewDemo-16x9`（1920×1080，390 帧）与 `ReviewDemo-3x4`（1080×1440，300 帧）。涉及意见写入的自动化测试应使用唯一的临时目录，和日常审阅的反馈隔离。
 
 ## 验证变更
 
@@ -30,3 +30,4 @@ TMPDIR="$HOME/tmp" npm test
 - 修改反馈字段、路径或 JSX 定位时，检查旧记录读取、编辑、重载和导出，并同步相关契约或架构文档。
 - 保持改动范围集中，提交源码、测试和必要文档。实际审阅产生的意见保存在被审工程中，构建产物和运行时锁由工具生成。
 - 报告缺陷时，提供 Node.js 和 Remotion 版本、启动参数、预期结果和实际结果。优先使用仓库内示例或可分享的最小复现。
+- 版本变更记录写入 [CHANGELOG.md](CHANGELOG.md)。安全相关问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要开公开 issue。参与社区讨论请遵守 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
