@@ -3,7 +3,10 @@ import {Player, type PlayerRef} from '@remotion/player';
 import type {Box, CompositionInfo, ElementFingerprint} from '../shared/types.ts';
 import {compositionToViewport, type Rect} from '../shared/geometry.ts';
 import {pickAt, compositionBoxOf, type PickContext, type PickResult} from './fingerprint.ts';
+import {isValidCompositionSize} from '../shared/composition.ts';
 import {sourceLocationOf} from './source-location.ts';
+
+const MIN_BOX_PX = 8;
 
 export type StageHandle = {
   /** 舞台内容框的视口矩形；未挂载时返回 null。 */
@@ -49,12 +52,22 @@ export const Stage: React.FC<Props> = ({
   const [box, setBox] = React.useState({w: 0, h: 0});
   const [hover, setHover] = React.useState<Box | null>(null);
 
+  const sizeOk = isValidCompositionSize(composition.width, composition.height);
+
   // 保持宽高比，用浮点尺寸（不做 floor，避免比例误差）。
   React.useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
+    if (!sizeOk) {
+      setBox({w: 0, h: 0});
+      return;
+    }
     const measure = () => {
       const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        setBox({w: 0, h: 0});
+        return;
+      }
       const scale = Math.min(rect.width / composition.width, rect.height / composition.height);
       setBox({w: composition.width * scale, h: composition.height * scale});
     };
@@ -62,7 +75,7 @@ export const Stage: React.FC<Props> = ({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [composition.width, composition.height]);
+  }, [composition.width, composition.height, sizeOk]);
 
   const stageRect = React.useCallback((): Rect | null => {
     const el = frameRef.current;
@@ -160,6 +173,18 @@ export const Stage: React.FC<Props> = ({
 
   const handleLeave = React.useCallback(() => setHover(null), []);
 
+  /**
+   * 原生 `click` 事件的 `clientX/Y` 会被取整到整数 CSS 像素（Chromium 实测：
+   * pointerdown 773.65 → click 773）。舞台缩小时，3px 描边在屏幕上只有约 1px，
+   * 取整足以让点选落到描边外。因此在 pointerdown 时记下**亚像素**坐标，
+   * 点击命中优先使用它；没有 pointerdown 记录时退回事件坐标。
+   */
+  const downPointRef = React.useRef<{x: number; y: number} | null>(null);
+
+  const handlePointerDown = React.useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    downPointRef.current = {x: e.clientX, y: e.clientY};
+  }, []);
+
   const handleClick = React.useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       if (!picking) return;
@@ -167,12 +192,14 @@ export const Stage: React.FC<Props> = ({
       e.stopPropagation();
       const ctx = buildContext();
       if (!ctx) return;
-      onPick(pickAt(e.clientX, e.clientY, ctx));
+      const point = downPointRef.current ?? {x: e.clientX, y: e.clientY};
+      downPointRef.current = null;
+      onPick(pickAt(point.x, point.y, ctx));
     },
     [picking, buildContext, onPick],
   );
 
-  const overlay = (target: Box | null, className: string) => {
+  const overlay = (target: Box | null, className: string, testid: string) => {
     const rect = stageRect();
     if (!target || !rect || box.w <= 0 || box.h <= 0) return null;
     const origin = compositionToViewport(target.x, target.y, rect, {
@@ -181,19 +208,38 @@ export const Stage: React.FC<Props> = ({
     });
     const scaleX = rect.width / composition.width;
     const scaleY = rect.height / composition.height;
+    const rawW = target.width * scaleX;
+    const rawH = target.height * scaleY;
+    // 极小元素：框不小于 8 CSS px，以真实包围盒中心为锚向四周扩展。
+    // 落盘 bbox 不变，只有覆盖层放大，并用 data-min-clamped 区分。
+    const clamped = rawW < MIN_BOX_PX || rawH < MIN_BOX_PX;
+    const w = Math.max(rawW, MIN_BOX_PX);
+    const h = Math.max(rawH, MIN_BOX_PX);
     return (
       <div
         className={className}
+        data-testid={testid}
+        data-min-clamped={clamped ? 'true' : undefined}
         data-vibe-chrome="true"
         style={{
-          left: origin.x - rect.left,
-          top: origin.y - rect.top,
-          width: target.width * scaleX,
-          height: target.height * scaleY,
+          left: origin.x - rect.left - (w - rawW) / 2,
+          top: origin.y - rect.top - (h - rawH) / 2,
+          width: w,
+          height: h,
         }}
       />
     );
   };
+
+  if (!sizeOk) {
+    return (
+      <div className="stage" ref={wrapRef}>
+        <div className="stage__invalid" data-testid="stage-invalid-size">
+          该合成尺寸非法：{String(composition.width)}×{String(composition.height)}
+        </div>
+      </div>
+    );
+  }
 
   if (!component) {
     return (
@@ -235,12 +281,13 @@ export const Stage: React.FC<Props> = ({
             data-testid="hit-layer"
             onPointerMove={handleMove}
             onPointerLeave={handleLeave}
+            onPointerDown={handlePointerDown}
             onClick={handleClick}
           />
         )}
 
-        {picking && overlay(hover, 'pick-hover')}
-        {overlay(selectedBox ?? null, 'pick-selected')}
+        {picking && overlay(hover, 'pick-hover', 'pick-hover')}
+        {overlay(selectedBox ?? null, 'pick-selected', 'pick-selected')}
       </div>
     </div>
   );

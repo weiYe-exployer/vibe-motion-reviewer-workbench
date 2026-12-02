@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "compositions": {
+    "Ok-16x9": {
+      "version": 1,
+      "fps": 30,
+      "acts": [{"actId": 1, "start": 0, "durationInFrames": 90}],
+      "shots": [{"shotId": "O1", "start": 0, "durationInFrames": 90, "actId": 1}]
+    }
+  }
+}

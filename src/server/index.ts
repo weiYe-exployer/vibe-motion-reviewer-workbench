@@ -16,6 +16,7 @@ import {resolveAnchor} from '../shared/jsx-manifest.ts';
 import {findFile, sendFile, classifyPath} from './static.ts';
 import type {MetaResponse, Note, NoteInput, CompositionInfo, FeedbackView} from '../shared/types.ts';
 import type {Timeline} from '../shared/frame-anchor.ts';
+import {isValidCompositionSize, pickDefaultComposition} from '../shared/composition.ts';
 import {acquireLock, LockBusyError, type HeldLock} from './lock.ts';
 import {
   loadTimelineFile,
@@ -267,7 +268,7 @@ async function handleRequest(
       projectName: state.project.name,
       projectDir: state.project.dir,
       compositions: state.compositions,
-      defaultCompositionId: pickDefault(state.compositions)?.id ?? '',
+      defaultCompositionId: pickDefaultComposition(state.compositions)?.id ?? '',
       ...timelineMeta(state.timeline),
       warnings: mergedWarnings(state),
     };
@@ -282,11 +283,12 @@ async function handleRequest(
         sendJson(res, body.status, {error: body.message});
         return;
       }
-      const compositions = parseCompositions(body.value);
-      if (!compositions) {
-        sendJson(res, 400, {error: '请求体必须是 CompositionInfo 数组'});
+      const parsed = parseCompositions(body.value);
+      if (!parsed.ok) {
+        sendJson(res, 400, {error: parsed.message});
         return;
       }
+      const compositions = parsed.list;
       state.compositions = compositions;
       state.timeline = bindTimeline(state.timeline, compositions);
       log(
@@ -817,21 +819,35 @@ function mergedWarnings(state: State): Array<{code: string; compositionId: strin
   return out;
 }
 
-function parseCompositions(value: unknown): CompositionInfo[] | null {
-  if (!Array.isArray(value)) return null;
+type ParsedCompositions =
+  | {ok: true; list: CompositionInfo[]}
+  | {ok: false; message: string};
+
+function parseCompositions(value: unknown): ParsedCompositions {
+  if (!Array.isArray(value)) return {ok: false, message: '请求体必须是 CompositionInfo 数组'};
   const list: CompositionInfo[] = [];
   for (const item of value) {
-    if (typeof item !== 'object' || item === null) return null;
+    if (typeof item !== 'object' || item === null) {
+      return {ok: false, message: '请求体必须是 CompositionInfo 数组'};
+    }
     const raw = item as Record<string, unknown>;
-    if (typeof raw.id !== 'string' || raw.id.length === 0) return null;
-    if (typeof raw.width !== 'number' || typeof raw.height !== 'number') return null;
+    if (typeof raw.id !== 'string' || raw.id.length === 0) {
+      return {ok: false, message: '请求体必须是 CompositionInfo 数组'};
+    }
     if (typeof raw.fps !== 'number' || typeof raw.durationInFrames !== 'number') {
-      return null;
+      return {ok: false, message: '请求体必须是 CompositionInfo 数组'};
+    }
+    // 尺寸非法 → 整批拒绝（客户端过滤 + 服务端拒绝的双向防线）。
+    if (!isValidCompositionSize(raw.width, raw.height)) {
+      return {
+        ok: false,
+        message: `合成尺寸非法：${raw.id}（必须为正的整数有限数）`,
+      };
     }
     list.push({
       id: raw.id,
-      width: raw.width,
-      height: raw.height,
+      width: raw.width as number,
+      height: raw.height as number,
       fps: raw.fps,
       durationInFrames: raw.durationInFrames,
       folderName: typeof raw.folderName === 'string' ? raw.folderName : null,
@@ -841,16 +857,7 @@ function parseCompositions(value: unknown): CompositionInfo[] | null {
           : undefined,
     });
   }
-  return list;
-}
-
-function pickDefault(list: readonly CompositionInfo[]): CompositionInfo | null {
-  if (list.length === 0) return null;
-  return (
-    list.find((c) => /-16x9$/.test(c.id)) ??
-    list.find((c) => !/^Scene-/.test(c.id)) ??
-    list[0]
-  );
+  return {ok: true, list};
 }
 
 const DEFAULT_PORT = 4400;

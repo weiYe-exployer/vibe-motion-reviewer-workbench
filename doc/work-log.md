@@ -2,11 +2,11 @@
 
 | 项目 | 当前记录 |
 | --- | --- |
-| 更新时间 | 2026-12-01 |
-| 版本 | 软件包 `0.2.0`（`package.json` 与 `package-lock.json` 根版本已同步），需求基线 v1 + `v0.2.0` 增量 |
-| 开发阶段 | `v0.2.0` 已通过独立全量验收并在 `dev` 封板。 |
+| 更新时间 | 2026-12-02 |
+| 版本 | 软件包 `0.3.0`（`package.json` 与 `package-lock.json` 根版本已同步），需求基线 v1 + `v0.2.0` + `v0.3.0` 增量 |
+| 开发阶段 | `v0.3.0` 已通过独立全量验收并在 `dev` 封板。 |
 | 交付内容 | 本地审阅 CLI、浏览器工作台、两幕 Remotion 示例、自动化测试和项目文档。 |
-| 发布情况 | `v0.2.0` 封板记录见下。软件包设为私有，公开发行与许可证待定。 |
+| 发布情况 | `v0.3.0` 封板记录见下。软件包设为私有，公开发行与许可证待定。 |
 
 ## 需求进度
 
@@ -25,6 +25,8 @@ R1–R8 沿用[需求规格](REQUIREMENTS.md)中的编号。**已实现**表示�
 | R3 扩展 | 精确 JSX 标注 | 已实现 | 保存 JSX 定义的文件和起止行列，记录实例线索，源码变化后提示复核。精确定位依赖开发构建。见[实施记录](jsx-source-annotations-plan.md)和[端到端测试](../test/e2e/jsx-anchor.test.ts)。 |
 | R6-LEDGER | 台账式意见管理 | 已实现并通过本版独立验收 | 编辑沿用原 ID；修复后待复核，验证通过即冻结（此为兼容流程。日常流程由 Agent 完成回执标为「已修改」）；新问题新 ID，复发关联已验证旧条目；冲突意见显式替代；未交接误建可删除，已交接可撤回；待办、待复核、历史分视图，`handoff.md` 只含待修复。见[实现设计](feedback-ledger-design.md)、[集成测试](../test/integration/ledger.test.ts)、[原子性测试](../test/integration/ledger-atomic.test.ts)、[修订与并发测试](../test/integration/ledger-revision.test.ts)、[端到端测试](../test/e2e/ledger.test.ts)和[判定单测](../test/unit/ledger.test.ts)。 |
 | R6-RESOLUTION | 意见两态与定义级定位 | 已实现并通过本版独立验收 | `open`=未修正 / `fixed`=已修改，日常无强制人工确认；Agent 经 `POST /api/feedback/:id/complete` 以原 ID + 必填 `expectedRevision` 提交完成回执，重复/并发后到 409；审阅者经 `POST /api/feedback/:id/reopen` 重开，保留回执与历史。定位按七态读时计算，以元素自身稳定标识与内容证据判定，祖先链不证明身份；定位失效不阻止完成、不改状态。UI 上原定义与实例收进「历史锚点」折叠详情，失效/已修改不呈现为当前定位，也不提供复制入口；唯一确认时提供「复制当前源码位置」并写入剪贴板。见[已确认决策](feedback-resolution-and-anchors.md#协调裁决以本条为准解决实现设计-15-与测试设计-9-的未定项)、[实现设计](feedback-resolution-and-anchors-design.md)、[测试设计](feedback-resolution-and-anchors-test-design.md)。 |
+| R9-ASPECT | 任意画幅支持（v0.3.0） | 已实现并通过本版独立验收 | 解除 16:9 画幅门禁，支持任意正有限整数宽高画幅（16:9/3:4/9:16/1:1/21:9 等）的渲染、点选、标注回显与意见隔离；补齐 `.main`/`.stage` 溢出防护、文本点选容差缩放校正、极小选中框 8px 可见钳制、非法尺寸前后端防线与 `RootBoundary` 防白屏兜底。见[实现设计](ui-nav-and-aspect-design.md)、[独立验收记录](release-v0.3.0-acceptance.md)。 |
+| R10-NAV | 左侧导航与分幕分镜直选（v0.3.0） | 已实现并通过本版独立验收 | 参考 Remotion Studio 左侧可折叠导航栏（合成目录树 / 分幕分镜大纲双 Tab）、顶栏面包屑与画幅徽章、播控跳幕/跳镜、底部双轨可点击时间轴（保留原拖拽轨与意见刻度）、`timeline.json` 可选 `label` 显示名与右侧「仅看当前镜头」过滤。见[实现设计](ui-nav-and-aspect-design.md)、[独立验收记录](release-v0.3.0-acceptance.md)。 |
 
 ## 验收与交付记录
 
@@ -60,6 +62,13 @@ R1–R8 沿用[需求规格](REQUIREMENTS.md)中的编号。**已实现**表示�
 | 公开发布与许可证 | 待定 | 待项目维护方确认发布目标与许可。 |
 | 外部时间轴适配器 | 暂缓 | 当前使用按合成 ID 分组的时间轴文件。后续如有适配需求，按[时间轴设计决策 Q13](OPEN-QUESTIONS.md#q13-幕从何而来)评估。 |
 | 多画幅、MCP、多人协作、云端与导出 | v1 范围外 | 后续有明确需求时，在[需求规格](REQUIREMENTS.md)中单独立项。 |
+
+## v0.3.0 封板记录
+
+- 封板日期为 2026-12-02，分支为 `dev`。本版唯一提交标题为 `v0.3.0 封板任意画幅支持与左侧导航直选`。
+- 已交付任意画幅支持（R9-ASPECT-01…04）与参考 Remotion Studio 的左侧可折叠导航及分幕/分镜头直选（R10-NAV-01…06），并采用精简 4 步 / 3 Worker 流水线（见[发布流程 §2](release-process.md)）。
+- [独立验收记录](release-v0.3.0-acceptance.md)通过全部 11 条验收清单：`npm run typecheck`、`npm run build` 退出码 0；全量 `TMPDIR="$HOME/tmp" npm test` 601 / 601 通过、0 失败、0 跳过（单测 226、集成 207、E2E 168，其中本版新增 86 项，v0.2.0 既有 515 项除 `R8-SCOPE-01` 口径演进为 `R9-ASPECT-01` 外全部保持通过）。
+- [红测留证](release-v0.3.0-tdd-evidence.md)记录未改动 `src/` 基线上的完整原始失败证据与文件哈希；实现阶段严格遵守不改 `test/` 规则，3 处测试自身笔误由独立测试角色复归修正并记录于验收报告 §3。
 
 ## v0.2.0 封板记录
 

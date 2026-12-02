@@ -2,6 +2,7 @@
 
 import test, {after, before} from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {openE2E, closeE2E, currentFrame, seekToFrame, type E2E, MAIN} from './helpers.ts';
 
 let e: E2E;
@@ -28,19 +29,53 @@ test('R2-COMP-01 合成选择器列出全部 3 个合成', async () => {
   );
 });
 
-test('R8-SCOPE-01 非 16:9 合成列出但置灰并标注', async () => {
+// 口径演进（v0.3.0，实现设计 §3.7 / 裁决 U8）：R8-SCOPE-01 断言的是「v1 只支持 16:9」
+// 这一已被 R9 废止的范围约束。按需求变更改写为 R9-ASPECT-01：非 16:9 可选且可渲染，
+// 旧断言（disabled === true / 「仅支持 16:9」）不得以跳过或放宽的形式保留。
+test('R9-ASPECT-01 非 16:9 合成可选、可渲染，并可保存独立意见', async () => {
   const portrait = await e.page.$eval(
     '[data-testid=composition-select] option[value="Portrait-3x4"]',
     (n) => ({disabled: (n as HTMLOptionElement).disabled, text: n.textContent ?? ''}),
   );
-  assert.equal(portrait.disabled, true);
-  assert.match(portrait.text, /仅支持 16:9/);
+  assert.equal(portrait.disabled, false, `Portrait-3x4 仍被禁用：${portrait.text}`);
+  assert.doesNotMatch(portrait.text, /仅支持 16:9/);
 
   const rich = await e.page.$eval(
     '[data-testid=composition-select] option[value="Rich-16x9"]',
     (n) => (n as HTMLOptionElement).disabled,
   );
   assert.equal(rich, false);
+
+  // 选中 3:4：舞台比例 ≈ 3:4，画面渲染出 PORTRAIT 标记
+  await e.page.selectOption('[data-testid=composition-select]', 'Portrait-3x4');
+  await e.page.waitForTimeout(1200);
+  const stage = await e.stage();
+  assert.ok(
+    Math.abs(stage.width / stage.height - 3 / 4) < 0.02,
+    `舞台比例 ${(stage.width / stage.height).toFixed(3)} 不是 3:4`,
+  );
+  const text = await e.page.evaluate(() => document.body.innerText);
+  assert.match(text, /PORTRAIT/);
+  assert.equal(await currentFrame(e), 0, '切换画幅后帧应归零');
+
+  // 可点选并保存独立意见：落盘 compositionId 为 Portrait-3x4
+  await e.page.click('[data-testid=btn-pick]');
+  await e.page.waitForSelector('[data-testid=hit-layer]');
+  await e.page.fill('[data-testid=note-text]', '竖屏 3:4 意见');
+  await e.page.click('[data-testid=note-save]');
+  await e.page.waitForTimeout(900);
+  const feedbackPath = `${e.reviewDir}/feedback.json`;
+  const notes = JSON.parse(fs.readFileSync(feedbackPath, 'utf8')) as Array<{
+    text: string;
+    compositionId: string;
+  }>;
+  const saved = notes.find((n) => n.text === '竖屏 3:4 意见');
+  assert.ok(saved, '竖屏意见未落盘');
+  assert.equal(saved!.compositionId, 'Portrait-3x4');
+
+  // 复位到主合成，后续用例依赖 16:9
+  await e.page.selectOption('[data-testid=composition-select]', 'Rich-16x9');
+  await e.page.waitForTimeout(1200);
 });
 
 test('R2-COMP-02 主合成渲染出画面，舞台宽高比 ≈ 16:9', async () => {

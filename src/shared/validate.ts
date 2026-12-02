@@ -59,6 +59,9 @@ export const NOTE_CATEGORIES: readonly NoteCategory[] = [
 
 export const NOTE_SEVERITIES: readonly NoteSeverity[] = ['blocker', 'normal', 'nit'];
 
+/** 时间轴可选显示名长度上限（导航宽 240px 的展示约束，超长拒绝而非截断）。 */
+export const LABEL_MAX_LENGTH = 80;
+
 /**
  * 客户端**不得**提交的台账字段（服务端生成，§16.2）。
  *
@@ -961,6 +964,18 @@ export function validateTimeline(
   }
 
   const actsResult = parseActs(v.acts, issues);
+  // 绑定校验（V1）：幕区间不得越过合成总帧数（与镜头越界同口径）。
+  if (typeof opts.durationInFrames === 'number') {
+    for (const act of actsResult) {
+      const end = act.start + act.durationInFrames;
+      if (end > opts.durationInFrames) {
+        issues.push({
+          path: `acts[${actsResult.indexOf(act)}]`,
+          message: `超出合成总帧数（${end} > ${opts.durationInFrames}）`,
+        });
+      }
+    }
+  }
   const shotsResult = parseShots(v.shots, actsResult, issues, opts);
 
   if (issues.length > 0) return {ok: false, issues};
@@ -1088,8 +1103,9 @@ function parseActs(raw: unknown, issues: ValidationIssue[]): Act[] {
     if (!isNonNegativeInt(durationInFrames) || durationInFrames < 1) {
       issues.push({path: `${base}.durationInFrames`, message: '必须是 >= 1 的整数'});
     }
+    const label = parseOptionalLabel(item.label, `${base}.label`, issues);
     if (isNonNegativeInt(actId) && isNonNegativeInt(start) && isNonNegativeInt(durationInFrames)) {
-      acts.push({actId, start, durationInFrames});
+      acts.push({actId, start, durationInFrames, ...(label !== undefined ? {label} : {})});
     }
   });
 
@@ -1175,11 +1191,36 @@ function parseShots(
       durationInFrames >= 1 &&
       (actId === null || isNonNegativeInt(actId))
     ) {
-      shots.push({shotId, start, durationInFrames, actId: actId as number | null});
+      const label = parseOptionalLabel(item.label, `${base}.label`, issues);
+      shots.push({
+        shotId,
+        start,
+        durationInFrames,
+        actId: actId as number | null,
+        ...(label !== undefined ? {label} : {}),
+      });
     }
   });
 
   return shots;
+}
+
+/** 可选 `label`：缺失合法；存在时必须是非空（trim 后）且 ≤ 80 字符的字符串。 */
+function parseOptionalLabel(
+  raw: unknown,
+  path: string,
+  issues: ValidationIssue[],
+): string | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    issues.push({path, message: 'label 必须是非空字符串'});
+    return undefined;
+  }
+  if (raw.length > LABEL_MAX_LENGTH) {
+    issues.push({path, message: `label 不能超过 ${LABEL_MAX_LENGTH} 个字符`});
+    return undefined;
+  }
+  return raw;
 }
 
 function fail(path: string, message: string): {ok: false; issues: ValidationIssue[]} {

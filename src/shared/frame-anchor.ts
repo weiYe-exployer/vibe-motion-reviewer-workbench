@@ -15,12 +15,16 @@ export type Shot = {
   start: number;
   durationInFrames: number;
   actId: number | null;
+  /** 可选显示名（纯展示字段，不进入意见落盘）。 */
+  label?: string;
 };
 
 export type Act = {
   actId: number;
   start: number;
   durationInFrames: number;
+  /** 可选显示名（纯展示字段，不进入意见落盘）。 */
+  label?: string;
 };
 
 /** 单个合成的时间轴（桶）。 */

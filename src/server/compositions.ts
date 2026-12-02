@@ -1,5 +1,6 @@
 import {getCompositions} from '@remotion/renderer';
 import type {CompositionInfo} from '../shared/types.ts';
+import {pickDefaultComposition as pickShared} from '../shared/composition.ts';
 
 /**
  * 从 bundle 读取合成元数据。
@@ -24,11 +25,7 @@ export async function readCompositions(bundleDir: string): Promise<CompositionIn
   }));
 }
 
+/** 默认合成挑选：转发共享实现（保留导出名以免影响潜在调用方）。 */
 export function pickDefaultComposition(comps: CompositionInfo[]): CompositionInfo | null {
-  if (comps.length === 0) return null;
-  return (
-    comps.find((c) => /-16x9$/.test(c.id)) ??
-    comps.find((c) => !/^Scene-/.test(c.id)) ??
-    comps[0]
-  );
+  return pickShared(comps);
 }

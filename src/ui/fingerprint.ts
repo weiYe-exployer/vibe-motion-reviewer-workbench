@@ -38,6 +38,19 @@ const FILLS_FRAME_RATIO = 0.8;
 const MIN_OPACITY = 0.05;
 const WORD_GAP_EM = 0.35;
 
+/**
+ * 文本词间隙容差（屏幕像素）：`0.35 × 渲染字号`，即 `0.35 × 逻辑字号 × 舞台缩放比`。
+ *
+ * 与 `Range.getClientRects()` 的屏幕坐标同阶，因此容差在任何画幅、任何窗口尺寸下
+ * 都保持同一视觉宽度（R9-ASPECT-03）。非法输入一律返回 `0`（宁可不命中词缝，
+ * 也不误命中远处文字），且不产生 `-0`。
+ */
+export function wordGapPadPx(fontSizePx: number, scale: number): number {
+  if (!Number.isFinite(fontSizePx) || fontSizePx <= 0) return 0;
+  if (!Number.isFinite(scale) || scale <= 0) return 0;
+  return WORD_GAP_EM * fontSizePx * scale;
+}
+
 export function pickAt(clientX: number, clientY: number, ctx: PickContext): PickResult {
   if (!containsPoint(ctx.stageRect, clientX, clientY)) {
     return {ok: false, reason: 'outside-stage'};
@@ -55,7 +68,7 @@ export function pickAt(clientX: number, clientY: number, ctx: PickContext): Pick
   if (stack.length === 0) return {ok: false, reason: 'no-element'};
 
   // 1) 词间隙：先做文本命中，避免点字缝穿透到背后元素（R3-PICK-12 / Q9）。
-  const textEl = findNearText(stack, clientX, clientY, ctx.stageRoot);
+  const textEl = findNearText(stack, clientX, clientY, ctx.stageRoot, ctx);
   if (textEl) {
     const el = climbToTextRoot(textEl);
     return {ok: true, el, fingerprint: buildFingerprint(el, ctx)};
@@ -216,7 +229,10 @@ function findNearText(
   x: number,
   y: number,
   stageRoot: Element,
+  ctx: PickContext,
 ): Element | null {
+  // 容差按舞台缩放比校正：ctx.comp.width 是合成逻辑宽，stageRect.width 是屏幕宽。
+  const scale = ctx.comp.width > 0 ? ctx.stageRect.width / ctx.comp.width : 0;
   const walker = document.createTreeWalker(stageRoot, NodeFilter.SHOW_TEXT);
   let best: {el: Element; area: number} | null = null;
   let node = walker.nextNode();
@@ -230,7 +246,7 @@ function findNearText(
         const range = document.createRange();
         range.selectNodeContents(node);
         const fontSize = Number.parseFloat(getComputedStyle(el).fontSize || '16');
-        const pad = WORD_GAP_EM * (Number.isFinite(fontSize) ? fontSize : 16);
+        const pad = wordGapPadPx(Number.isFinite(fontSize) ? fontSize : 16, scale);
         for (const rect of Array.from(range.getClientRects())) {
           if (rect.width <= 0 || rect.height <= 0) continue;
           if (

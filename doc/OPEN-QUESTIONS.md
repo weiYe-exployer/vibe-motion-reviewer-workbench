@@ -115,6 +115,8 @@
 服务端 `pickDefault` 仅按 id 模式挑选（不判画幅），画幅门禁在 UI 层完成；两者分工需注意：服务端 `defaultCompositionId` 不保证是 16:9。
 **核对位置**：`src/ui/App.tsx:86-90`（`isSupportedAspect`）、`src/ui/App.tsx:92-101`（`pickDefault`）、`src/ui/App.tsx:288-296`（`<option disabled>`）、`src/server/index.ts:556-563`、`test/e2e/render.test.ts`。
 
+**后续（v0.3.0）**：画幅门禁已解除，见 [R9-ASPECT-01](ui-nav-and-aspect-design.md#37-兼容与-r8-scope-01-口径演进)。可选性唯一条件是尺寸合法（正的整数有限数），任意画幅均可选、可渲染；本段裁决仅作历史记录，不再代表当前行为。
+
 ---
 
 ## Q7 「面积 > 80%」的精确语义

@@ -49,6 +49,10 @@ type Props = {
   draft: DraftContext | null;
   /** 构建期 manifest：用于显示精度与复核提示。 */
   jsxManifest?: JsxManifest | null;
+  /** 当前帧所在镜头；null 表示镜头外或无时间轴（「仅看当前镜头」禁用且不生效）。 */
+  currentShotId?: string | null;
+  /** 该合成是否有可用时间轴（用于禁用提示文案）。 */
+  hasTimeline?: boolean;
   onSelect: (note: Note) => void;
   onCreate: (input: NoteInput) => Promise<void>;
   onUpdate: (input: NoteInput) => Promise<void>;
@@ -102,6 +106,8 @@ export const NotesPanel: React.FC<Props> = ({
   resolutionOf,
   draft,
   jsxManifest = null,
+  currentShotId = null,
+  hasTimeline = true,
   onSelect,
   onCreate,
   onUpdate,
@@ -119,17 +125,30 @@ export const NotesPanel: React.FC<Props> = ({
   const [error, setError] = React.useState<string | null>(null);
   const [tab, setTab] = React.useState<ViewTab>('all');
   const [onlyNeedsReview, setOnlyNeedsReview] = React.useState(false);
+  const [onlyCurrentShot, setOnlyCurrentShot] = React.useState(false);
   const [recurrenceOf, setRecurrenceOf] = React.useState<string>('');
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const textRef = React.useRef<HTMLTextAreaElement>(null);
 
   const selected = notes.find((n) => n.id === selectedId) ?? null;
   const compositionNotes = notes.filter((n) => n.compositionId === composition.id);
+  // 切换合成重置镜头过滤（与 Tab 重置口径一致，避免跨合成误过滤）。
+  React.useEffect(() => {
+    setOnlyCurrentShot(false);
+  }, [composition.id]);
+
+  // 无当前镜头时勾选状态保留但不生效（等价 false）。
+  const shotFilterActive = onlyCurrentShot && currentShotId !== null;
+
   const visibleNotes = compositionNotes.filter((note) => {
     if (tab === 'todo' && !isTodo(note)) return false;
     if (tab === 'review' && !isReviewQueue(note)) return false;
     if (tab === 'history' && !isHistory(note)) return false;
     if (onlyNeedsReview && !anchorOf(note).needsReview) return false;
+    if (shotFilterActive) {
+      const derived = anchorOf(note).derived;
+      if (derived.shotId !== currentShotId) return false;
+    }
     return true;
   });
   const recurrenceOptions = recurrenceCandidates(compositionNotes);
@@ -334,6 +353,23 @@ export const NotesPanel: React.FC<Props> = ({
           <label className="note-tabs__review">
             <input
               type="checkbox"
+              data-testid="note-only-shot"
+              checked={onlyCurrentShot}
+              disabled={currentShotId === null}
+              title={
+                currentShotId === null
+                  ? hasTimeline
+                    ? '当前帧不在任何镜头内'
+                    : '该合成无时间轴'
+                  : '仅显示当前镜头内的意见'
+              }
+              onChange={(e) => setOnlyCurrentShot(e.target.checked)}
+            />
+            仅看当前镜头
+          </label>
+          <label className="note-tabs__review">
+            <input
+              type="checkbox"
               data-testid="note-only-review"
               checked={onlyNeedsReview}
               onChange={(e) => setOnlyNeedsReview(e.target.checked)}
@@ -341,7 +377,11 @@ export const NotesPanel: React.FC<Props> = ({
             只看需复核
           </label>
         </div>
-        {visibleNotes.length === 0 && <p className="dim">暂无意见</p>}
+        {visibleNotes.length === 0 && (
+          <p className="dim" data-testid="notes-empty">
+            {shotFilterActive ? '当前镜头暂无意见' : '暂无意见'}
+          </p>
+        )}
         <ul className="notes" data-testid="notes-list">
           {visibleNotes.map((note) => {
             const anchor = anchorOf(note);
