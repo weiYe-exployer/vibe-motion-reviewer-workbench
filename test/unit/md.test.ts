@@ -1,4 +1,13 @@
-/** MD-01..08 + 契约 §4（R6.3）。 */
+/** MD-01..08 + 契约 §4（R6.3）；v0.4.0 按 R11-SEQ-05 演进。
+ *
+ * 演进口径（[系统设计 §6.1 / §10.1](../../doc/remotion-native-timeline-design.md)、
+ * [裁决 U10](../../doc/remotion-native-timeline-design.md#141-指挥官裁决2026-12-02已冻结)）：
+ * - `RenderOptions.timelines` → `compositionFps`（时间轴退役，MD 只需要 fps）；
+ * - `effectiveShotId` 删除：分组直接用落盘的 `shotId`（原生锚点就是结构键）；
+ * - 分组顺序：合成注册顺序 → 组内首帧 → `shotId` 字典序；
+ * - fps 兜底链：`compositionFps[compositionId]` → `defaultFps` → 30；
+ * - 旧锚点原样分组、**不再**出现「需人工复核」（时间轴已退役，无从复核）。
+ */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,19 +16,18 @@ import {
   escapeMdInline,
   renderFeedbackMd,
 } from '../../src/shared/feedback-md.ts';
-import type {Timeline} from '../../src/shared/frame-anchor.ts';
 import {makeNote, makeFingerprint, makeAnchor} from './helpers.ts';
 
-const TABLE: Timeline = {
-  version: 1,
-  fps: 30,
-  acts: [{actId: 4, start: 4572, durationInFrames: 2314}],
-  shots: [
-    {shotId: 'S09', start: 3474, durationInFrames: 828, actId: 3},
-    {shotId: 'S11', start: 4572, durationInFrames: 1240, actId: 4},
-  ],
-};
-const TIMELINES = {'HowWeSee-16x9': TABLE};
+/** 原生序列锚点：`seq:` + 结构键，`actId` 恒 null（裁决 U3/U4）。 */
+function nativeAnchor(absoluteFrame: number, key: string, absFrom = 0) {
+  return {
+    absoluteFrame,
+    shotId: `seq:${key}`,
+    shotRelativeFrame: absoluteFrame - absFrom,
+    actId: null,
+    actRelativeFrame: null,
+  };
+}
 
 test('MD-01 空输入：有标题与「暂无意见」，无数据行', () => {
   const md = renderFeedbackMd([]);
@@ -41,7 +49,7 @@ test('MD-03 带指纹意见：源码位置、元素、CSS 路径、包围盒、�
     fingerprint: makeFingerprint({text: '初级视觉皮层 V1'}),
     text: '圆圈没套住缺块',
   });
-  const md = renderFeedbackMd([note], {timelines: TIMELINES});
+  const md = renderFeedbackMd([note], {compositionFps: {'HowWeSee-16x9': 30}});
   assert.match(md, /- 源码位置：`\/proj\/src\/episode\/CentralVisionExplainer\.tsx:534:12`/);
   assert.match(md, /- 元素：`circle`/);
   assert.match(md, /- CSS 路径：`svg:nth-child\(1\)/);
@@ -57,33 +65,86 @@ test('MD-03b 指纹含文本时输出「文本」行；sourceLocation 为 null �
   assert.doesNotMatch(md, /- 源码位置：/);
 });
 
-test('MD-04 两条意见分属 S09/S11：按镜头表顺序分组，组内按帧号升序', () => {
+test('MD-04 原生锚点：分组标题显示结构键原文，组内按帧号升序', () => {
   const early = makeNote({
-    id: 'n-s11-early',
-    frameAnchor: makeAnchor({absoluteFrame: 4600, shotId: 'S11', shotRelativeFrame: 28}),
+    id: 'n-a',
+    frameAnchor: nativeAnchor(300, 'Act1#0/Gear#0'),
+    text: '序列内早',
   });
   const late = makeNote({
-    id: 'n-s11-late',
-    frameAnchor: makeAnchor({absoluteFrame: 5000, shotId: 'S11', shotRelativeFrame: 428}),
+    id: 'n-b',
+    frameAnchor: nativeAnchor(340, 'Act1#0/Gear#0'),
+    text: '序列内晚',
   });
-  const s09 = makeNote({
-    id: 'n-s09',
-    frameAnchor: makeAnchor({absoluteFrame: 3500, shotId: 'S09', shotRelativeFrame: 26, actId: 3}),
-  });
-  const md = renderFeedbackMd([late, s09, early], {timelines: TIMELINES});
-  const idxS09 = md.search(/^## .*\bS09\b/m);
-  const idxS11 = md.search(/^## .*\bS11\b/m);
-  assert.ok(idxS09 >= 0 && idxS11 > idxS09, 'S09 组应在 S11 组之前（按镜头表顺序）');
-  const idxEarly = md.indexOf('- 帧：4600');
-  const idxLate = md.indexOf('- 帧：5000');
+  const md = renderFeedbackMd([late, early], {compositionFps: {'HowWeSee-16x9': 30}});
+  assert.match(md, /^## HowWeSee-16x9 · seq:Act1#0\/Gear#0 · 2 条$/m);
+  const idxEarly = md.indexOf('- 帧：300');
+  const idxLate = md.indexOf('- 帧：340');
   assert.ok(idxEarly >= 0 && idxLate > idxEarly, '组内按帧号升序');
-  assert.ok(idxEarly > idxS11, '4600 应落在 S11 组内');});
+});
+
+test('MD-04b 旧锚点原样分组：不因时间轴退役而被改写或标需复核', () => {
+  const legacy = makeNote({
+    id: 'n-legacy',
+    frameAnchor: makeAnchor({absoluteFrame: 5084, shotId: 'S11', shotRelativeFrame: 512, actId: 4, actRelativeFrame: 512}),
+    text: '旧锚点意见',
+  });
+  const md = renderFeedbackMd([legacy]);
+  assert.match(md, /^## HowWeSee-16x9 · S11 · 1 条$/m, '旧锚点必须按原 shotId 分组');
+  assert.doesNotMatch(md, /需人工复核/, '时间轴已退役，旧锚点不得再被判需复核');
+  assert.match(md, /- 帧：5084/);
+});
+
+test('MD-04c 分组顺序：合成注册顺序 → 组内首帧 → shotId 字典序', () => {
+  const a = makeNote({
+    id: 'n-1',
+    compositionId: 'Comp-B',
+    frameAnchor: nativeAnchor(100, 'Z#0'),
+    text: 'B 组',
+  });
+  const b = makeNote({
+    id: 'n-2',
+    compositionId: 'Comp-A',
+    frameAnchor: nativeAnchor(500, 'Y#0'),
+    text: 'A 后组',
+  });
+  const c = makeNote({
+    id: 'n-3',
+    compositionId: 'Comp-A',
+    frameAnchor: nativeAnchor(10, 'X#0'),
+    text: 'A 前组',
+  });
+  const d = makeNote({
+    id: 'n-4',
+    compositionId: 'Comp-A',
+    frameAnchor: nativeAnchor(10, 'W#0'),
+    text: 'A 同帧前组',
+  });
+  // compositionFps 的键序即合成注册顺序：Comp-A 先于 Comp-B。
+  const md = renderFeedbackMd([a, b, c, d], {
+    compositionFps: {'Comp-A': 30, 'Comp-B': 30},
+  });
+  const order = [...md.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+  assert.deepEqual(order, [
+    'Comp-A · seq:W#0 · 1 条',
+    'Comp-A · seq:X#0 · 1 条',
+    'Comp-A · seq:Y#0 · 1 条',
+    'Comp-B · seq:Z#0 · 1 条',
+  ], `分组顺序不符：${JSON.stringify(order)}`);
+});
+
+test('MD-04d 未在 compositionFps 中登记的合成排在有登记的之后（保持幂等）', () => {
+  const known = makeNote({id: 'n-k', compositionId: 'Known', frameAnchor: nativeAnchor(50, 'A#0')});
+  const unknown = makeNote({id: 'n-u', compositionId: 'Zeta', frameAnchor: nativeAnchor(5, 'B#0')});
+  const md = renderFeedbackMd([unknown, known], {compositionFps: {Known: 30}});
+  const order = [...md.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+  assert.deepEqual(order, ['Known · seq:A#0 · 1 条', 'Zeta · seq:B#0 · 1 条']);
+});
 
 test('MD-05 文本含 | 与换行：不破坏结构，| 转义、换行转 <br>', () => {
   const note = makeNote({text: '第一行|带竖线\n第二行'});
   const md = renderFeedbackMd([note]);
   assert.match(md, /第一行\\\|带竖线<br>第二行/);
-  // 标题行是首行，不应含换行
   const heading = md.split('\n').find((l) => l.startsWith('### '))!;
   assert.ok(!heading.includes('\n'));
 });
@@ -96,10 +157,10 @@ test('MD-06 10000 字文本：全文保留不截断', () => {
 
 test('MD-07 幂等：同输入 + 同 srcHash 两次渲染字节相同', () => {
   const notes = [
-    makeNote({id: 'b', frameAnchor: makeAnchor({absoluteFrame: 5000})}),
-    makeNote({id: 'a', frameAnchor: makeAnchor({absoluteFrame: 4600})}),
+    makeNote({id: 'b', frameAnchor: nativeAnchor(500, 'B#0')}),
+    makeNote({id: 'a', frameAnchor: nativeAnchor(460, 'A#0')}),
   ];
-  const opts = {timelines: TIMELINES, srcHash: 'deadbeef'};
+  const opts = {compositionFps: {'HowWeSee-16x9': 30}, srcHash: 'deadbeef'};
   const one = renderFeedbackMd(notes, opts);
   const two = renderFeedbackMd([...notes].reverse(), opts);
   assert.equal(one, two);
@@ -120,7 +181,7 @@ test('MD-08 时间码：5084 @30fps → 02:49.14', () => {
   assert.equal(formatTimecode(7395, 30), '04:06.15');
 });
 
-test('MD 补充：合成级锚点追加「锚定：合成级」行', () => {
+test('MD 补充：合成级锚点显示「合成级（绝对帧 N）」', () => {
   const note = makeNote({
     frameAnchor: makeAnchor({
       shotId: 'HowWeSee-16x9',
@@ -130,17 +191,20 @@ test('MD 补充：合成级锚点追加「锚定：合成级」行', () => {
     }),
   });
   const md = renderFeedbackMd([note]);
-  assert.match(md, /- 锚定：合成级（该帧不属于任何镜头）/);
+  assert.match(md, /- 锚定：合成级/);
+  assert.match(md, /5084/);
 });
 
-test('MD 补充：fps 优先取 timelines[compositionId].fps，其次 defaultFps，再兜底 30', () => {
+test('MD 补充：fps 兜底链 compositionFps → defaultFps → 30', () => {
   const note = makeNote({frameAnchor: makeAnchor({absoluteFrame: 60})});
-  const withTable = renderFeedbackMd([note], {timelines: {'HowWeSee-16x9': {...TABLE, fps: 60}}});
-  assert.match(withTable, /（00:01\.00）/);
+  const withComposition = renderFeedbackMd([note], {compositionFps: {'HowWeSee-16x9': 60}});
+  assert.match(withComposition, /（00:01\.00）/, '60fps 下 60 帧 = 1 秒');
+
   const withDefault = renderFeedbackMd([note], {defaultFps: 60});
-  assert.match(withDefault, /（00:01\.00）/);
+  assert.match(withDefault, /（00:01\.00）/, 'defaultFps 兜底');
+
   const fallback = renderFeedbackMd([note]);
-  assert.match(fallback, /（00:02\.00）/);
+  assert.match(fallback, /（00:02\.00）/, '都没有时兜底 30fps');
 });
 
 test('MD 补充：agentReply 存在时输出回复行', () => {
@@ -155,7 +219,7 @@ test('MD 补充：escapeMdInline 只转义 | 与换行，不动其它字符', ()
 
 // ---------------------------------------------------------------------------
 // 回归（总指挥裁决 2026-11-30）：跨合成同名镜头必须按 (compositionId, shotId) 分组，
-// 且输出中可区分合成。当前实现只按 shotId 分组 → 本用例应失败，待实现修复后复测。
+// 且输出中可区分合成。
 // ---------------------------------------------------------------------------
 
 test('MD-REGRESSION 两个合成都有 shotId=S11：必须分成两组且标题可区分合成', () => {
@@ -171,9 +235,8 @@ test('MD-REGRESSION 两个合成都有 shotId=S11：必须分成两组且标题�
     frameAnchor: makeAnchor({absoluteFrame: 100}),
     text: '分幕意见',
   });
-  const md = renderFeedbackMd([a, b], {timelines: TIMELINES});
+  const md = renderFeedbackMd([a, b], {compositionFps: {'HowWeSee-16x9': 30, 'Scene-S4': 30}});
 
-  // 拆成「标题 → 正文」块
   const blocks: Array<{heading: string; body: string}> = [];
   let current: {heading: string; body: string} | null = null;
   for (const line of md.split('\n')) {
@@ -193,7 +256,6 @@ test('MD-REGRESSION 两个合成都有 shotId=S11：必须分成两组且标题�
   assert.ok(sceneBlock, `找不到标题含 Scene-S4 的分组：\n${md}`);
   assert.notEqual(mainBlock!.heading, sceneBlock!.heading, '两组合并成了同一个标题');
 
-  // 每组内容不得交错：每组只含自己的意见
   assert.match(mainBlock!.body, /主片意见/);
   assert.doesNotMatch(mainBlock!.body, /分幕意见/, '主片组混入了分幕意见');
   assert.match(sceneBlock!.body, /分幕意见/);

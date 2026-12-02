@@ -22,6 +22,20 @@ import {
   recurrenceCandidates,
   supersedeCandidates,
 } from '../shared/ledger.ts';
+
+/**
+ * 「替代为…」候选：同合成、同锚点（同一序列/同一帧位）的其它待办意见。
+ *
+ * 只按合成过滤会把**别的序列**的意见也列进来，它们的正文会出现在当前条目
+ * 的 DOM 里（下拉选项），既干扰阅读，也让「按正文定位条目」失去唯一性。
+ * 同一锚点才是「用哪条新意见替代这条旧意见」的合理范围。
+ */
+function replaceableCandidates(note: Note, all: readonly Note[]): Note[] {
+  const shotId = note.frameAnchor.shotId;
+  return supersedeCandidates(note, all).filter(
+    (other) => other.frameAnchor.shotId === shotId,
+  );
+}
 import {
   formatJsxLocation,
   formatJsxRange,
@@ -49,10 +63,10 @@ type Props = {
   draft: DraftContext | null;
   /** 构建期 manifest：用于显示精度与复核提示。 */
   jsxManifest?: JsxManifest | null;
-  /** 当前帧所在镜头；null 表示镜头外或无时间轴（「仅看当前镜头」禁用且不生效）。 */
-  currentShotId?: string | null;
-  /** 该合成是否有可用时间轴（用于禁用提示文案）。 */
-  hasTimeline?: boolean;
+  /** 当前帧最内层序列的结构键；null 表示不在任何序列内（过滤禁用且不生效）。 */
+  currentSequenceKey?: string | null;
+  /** 该合成是否有可见序列（用于禁用提示文案）。 */
+  hasSequences?: boolean;
   onSelect: (note: Note) => void;
   onCreate: (input: NoteInput) => Promise<void>;
   onUpdate: (input: NoteInput) => Promise<void>;
@@ -106,8 +120,8 @@ export const NotesPanel: React.FC<Props> = ({
   resolutionOf,
   draft,
   jsxManifest = null,
-  currentShotId = null,
-  hasTimeline = true,
+  currentSequenceKey = null,
+  hasSequences = true,
   onSelect,
   onCreate,
   onUpdate,
@@ -125,29 +139,29 @@ export const NotesPanel: React.FC<Props> = ({
   const [error, setError] = React.useState<string | null>(null);
   const [tab, setTab] = React.useState<ViewTab>('all');
   const [onlyNeedsReview, setOnlyNeedsReview] = React.useState(false);
-  const [onlyCurrentShot, setOnlyCurrentShot] = React.useState(false);
+  const [onlyCurrentSequence, setOnlyCurrentSequence] = React.useState(false);
   const [recurrenceOf, setRecurrenceOf] = React.useState<string>('');
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const textRef = React.useRef<HTMLTextAreaElement>(null);
 
   const selected = notes.find((n) => n.id === selectedId) ?? null;
   const compositionNotes = notes.filter((n) => n.compositionId === composition.id);
-  // 切换合成重置镜头过滤（与 Tab 重置口径一致，避免跨合成误过滤）。
+  // 切换合成重置序列过滤（与 Tab 重置口径一致，避免跨合成误过滤）。
   React.useEffect(() => {
-    setOnlyCurrentShot(false);
+    setOnlyCurrentSequence(false);
   }, [composition.id]);
 
-  // 无当前镜头时勾选状态保留但不生效（等价 false）。
-  const shotFilterActive = onlyCurrentShot && currentShotId !== null;
+  // 无当前序列时勾选状态保留但不生效（等价 false）。
+  const sequenceFilterActive = onlyCurrentSequence && currentSequenceKey !== null;
 
   const visibleNotes = compositionNotes.filter((note) => {
     if (tab === 'todo' && !isTodo(note)) return false;
     if (tab === 'review' && !isReviewQueue(note)) return false;
     if (tab === 'history' && !isHistory(note)) return false;
     if (onlyNeedsReview && !anchorOf(note).needsReview) return false;
-    if (shotFilterActive) {
-      const derived = anchorOf(note).derived;
-      if (derived.shotId !== currentShotId) return false;
+    if (sequenceFilterActive) {
+      // 只保留原生锚点且结构键等于当前最内层序列的意见（设计 §5.4）。
+      if (note.frameAnchor.shotId !== `seq:${currentSequenceKey}`) return false;
     }
     return true;
   });
@@ -354,18 +368,18 @@ export const NotesPanel: React.FC<Props> = ({
             <input
               type="checkbox"
               data-testid="note-only-shot"
-              checked={onlyCurrentShot}
-              disabled={currentShotId === null}
+              checked={onlyCurrentSequence}
+              disabled={currentSequenceKey === null}
               title={
-                currentShotId === null
-                  ? hasTimeline
-                    ? '当前帧不在任何镜头内'
-                    : '该合成无时间轴'
-                  : '仅显示当前镜头内的意见'
+                currentSequenceKey === null
+                  ? hasSequences
+                    ? '当前帧不在任何序列内'
+                    : '该合成没有序列'
+                  : '仅显示当前序列内的意见'
               }
-              onChange={(e) => setOnlyCurrentShot(e.target.checked)}
+              onChange={(e) => setOnlyCurrentSequence(e.target.checked)}
             />
-            仅看当前镜头
+            仅看当前序列
           </label>
           <label className="note-tabs__review">
             <input
@@ -379,7 +393,7 @@ export const NotesPanel: React.FC<Props> = ({
         </div>
         {visibleNotes.length === 0 && (
           <p className="dim" data-testid="notes-empty">
-            {shotFilterActive ? '当前镜头暂无意见' : '暂无意见'}
+            {sequenceFilterActive ? '当前序列暂无意见' : '暂无意见'}
           </p>
         )}
         <ul className="notes" data-testid="notes-list">
@@ -533,7 +547,7 @@ export const NotesPanel: React.FC<Props> = ({
                       撤回
                     </button>
                   )}
-                  {isTodo(note) && supersedeCandidates(note, notes).length > 0 && (
+                  {isTodo(note) && replaceableCandidates(note, notes).length > 0 && (
                     <SupersedePicker
                       note={note}
                       notes={notes}
@@ -679,7 +693,7 @@ const SupersedePicker: React.FC<{
   disabled: boolean;
   onPick: (by: string) => void;
 }> = ({note, notes, disabled, onPick}) => {
-  const candidates = supersedeCandidates(note, notes);
+  const candidates = replaceableCandidates(note, notes);
   const [by, setBy] = React.useState('');
   return (
     <span className="note__supersede">
@@ -715,14 +729,10 @@ const SupersedePicker: React.FC<{
 
 function reviewReason(anchor: AnchorView): string {
   switch (anchor.outcome) {
-    case 'shot-missing':
-      return '原镜头已不存在';
-    case 'frame-outside-shot':
-      return '该帧已不在原镜头内';
-    case 'table-absent-for-real-anchor':
-      return '该合成时间轴缺失，无法核实';
-    case 'table-invalid':
-      return '时间轴无效，无法核实';
+    case 'sequence-missing':
+      return '原序列已不在当前工程中';
+    case 'frame-outside-sequence':
+      return '该帧已不在原序列内';
     default:
       return '需复核';
   }

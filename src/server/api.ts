@@ -14,12 +14,12 @@ import {
   validateStatusTransition,
   isNoteStatus,
   findForbiddenClientFields,
+  NATIVE_PREFIX,
+  SHOT_ID_MAX_LENGTH,
 } from '../shared/validate.ts';
 import {wasHandedOff, hasLedgerProvenance} from '../shared/ledger.ts';
 import {buildJsxAnchor} from '../shared/jsx-manifest.ts';
 import type {JsxManifest} from '../shared/jsx-manifest.ts';
-import type {Timeline} from '../shared/frame-anchor.ts';
-import type {TimelineState} from './timeline.ts';
 
 const ALLOWED_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
@@ -200,21 +200,6 @@ export type FeedbackApplyContext = {
   existing: readonly Note[];
   /** 当前合成元数据；未注册时为空数组。 */
   compositions: readonly CompositionInfo[];
-  timelines: (compositionId: string) => Timeline | null;
-  /**
-   * 时间轴绑定状态（审计要求）：有表但该合成尚未绑定 / 绑定无效时，
-   * 新建意见必须显式拒绝，不得静默按普通镜头信息写入。
-   */
-  timelineStatus?: (compositionId: string) => {
-    /** 是否存在该合成的时间轴桶（`file` / `invalid`）。 */
-    hasBucket: boolean;
-    /** 绑定校验是否已就绪（已收到合成元数据并校验过）。 */
-    binding: 'pending' | 'ok' | 'partial' | 'error';
-    /** 该合成桶是否无效。 */
-    invalid: boolean;
-    /** 无效原因，用于错误信息。 */
-    errors?: string[];
-  };
   /**
    * 可信 JSX manifest（构建期生成）。服务端**只**用它解析客户端提交的
    * `jsxAnchorInput.definitionId`；客户端声称的文件/范围/源码片段一律不采信。
@@ -601,18 +586,14 @@ function mergeFingerprintOnUpdate(
 }
 
 /**
- * 新建意见的锚定校验（审计修订）。
+ * 新建意见的锚定校验（v0.4.0 口径，设计 §6.3）。
  *
- * 1. 合成元数据已注册时：绝对帧必须在 `[0, durationInFrames)` 内。
- * 2. 该合成**存在时间轴桶**时：
- *    - 绑定状态为 `pending`（浏览器还没回传合成元数据）→ 拒绝，显式提示未就绪；
- *    - 桶被判定 `invalid` → 拒绝，带出具体校验错误。
- * 3. 绑定有效时：锚值必须与有效表一致——
- *    - `shotId` 必须是表里的真实镜头（不得凭空捏造，也不得用合成级哨兵冒充镜头）；
- *    - `absoluteFrame` 必须落在该镜头的半开区间内；
- *    - `shotRelativeFrame` 必须等于 `absoluteFrame - shot.start`；
- *    - `actId` 若非 null 必须存在于表内，`actRelativeFrame` 必须与幕起点一致。
- * 4. 无表 / 该合成无桶：允许合成级锚定（`shotId === compositionId`），只校验帧范围。
+ * 时间轴已退役，这里只做**可离线验证**的检查：
+ * 1. 合成元数据已注册时：绝对帧必须在 `[0, durationInFrames)` 内；
+ * 2. `shotId` 非空且 ≤ 200 字符；`shotRelativeFrame` ≤ `absoluteFrame`（`absFrom ≥ 0`）；
+ * 3. 原生锚点（`seq:` 前缀）必须 `actId === null` 且 `actRelativeFrame === null`；
+ * 4. 旧锚点（非 `seq:`）不校验镜头是否存在——时间轴退役后无从核对，
+ *    强行校验会把全部历史意见误判成损坏。
  *
  * 历史意见的更新不经过本函数，因此时长变更导致的越界仍可编辑与关闭。
  */
@@ -633,89 +614,37 @@ function checkNewAnchor(
     };
   }
 
-  const status = ctx.timelineStatus?.(compositionId);
-  if (!status || !status.hasBucket) {
-    // 无表：只允许合成级锚定，不假装知道镜头。
-    if (status?.invalid) {
-      return {
-        ok: false,
-        status: 409,
-        message: `合成 ${compositionId} 的时间轴无效，无法新建意见：${(status.errors ?? []).join('；')}`,
-      };
-    }
-    return {ok: true};
+  if (typeof shotId !== 'string' || shotId.length === 0) {
+    return {ok: false, status: 400, message: 'shotId 必须是非空字符串'};
   }
-
-  if (status.invalid) {
-    return {
-      ok: false,
-      status: 409,
-      message: `合成 ${compositionId} 的时间轴绑定无效，无法新建意见：${(status.errors ?? []).join('；')}`,
-    };
-  }
-
-  if (status.binding === 'pending') {
-    return {
-      ok: false,
-      status: 409,
-      message: `合成 ${compositionId} 的时间轴尚未完成绑定校验（等待合成元数据），暂不能新建意见`,
-    };
-  }
-
-  const table = ctx.timelines(compositionId);
-  if (!table) {
-    return {
-      ok: false,
-      status: 409,
-      message: `合成 ${compositionId} 的时间轴不可用，暂不能新建意见`,
-    };
-  }
-
-  const shot = table.shots.find((s) => s.shotId === shotId);
-  if (!shot) {
+  if (shotId.length > SHOT_ID_MAX_LENGTH) {
     return {
       ok: false,
       status: 400,
-      message: `锚点镜头 ${shotId} 不在 ${compositionId} 的时间轴中（可用：${table.shots
-        .map((s) => s.shotId)
-        .join(' / ')}）`,
+      message: `shotId 超过 ${SHOT_ID_MAX_LENGTH} 字符`,
     };
   }
-
-  if (absoluteFrame < shot.start || absoluteFrame >= shot.start + shot.durationInFrames) {
+  if (shotRelativeFrame > absoluteFrame) {
     return {
       ok: false,
       status: 400,
-      message: `绝对帧 ${absoluteFrame} 不在镜头 ${shotId} 的区间 [${shot.start}, ${
-        shot.start + shot.durationInFrames
-      }) 内`,
+      message: '序列内相对帧不得大于绝对帧',
     };
   }
 
-  const expectedRelative = absoluteFrame - shot.start;
-  if (shotRelativeFrame !== expectedRelative) {
-    return {
-      ok: false,
-      status: 400,
-      message: `镜头内相对帧与时间轴不一致：收到 ${shotRelativeFrame}，应为 ${expectedRelative}`,
-    };
-  }
-
-  if (actId !== null) {
-    const act = table.acts.find((a) => a.actId === actId);
-    if (!act) {
+  if (shotId.startsWith(NATIVE_PREFIX)) {
+    if (actId !== null) {
       return {
         ok: false,
         status: 400,
-        message: `幕 ${actId} 不在 ${compositionId} 的时间轴中`,
+        message: `原生序列锚点不允许 actId/actRelativeFrame，收到 actId=${String(actId)}`,
       };
     }
-    const expectedActRelative = absoluteFrame - act.start;
-    if (actRelativeFrame !== expectedActRelative) {
+    if (actRelativeFrame !== null) {
       return {
         ok: false,
         status: 400,
-        message: `幕内相对帧与时间轴不一致：收到 ${actRelativeFrame}，应为 ${expectedActRelative}`,
+        message: `原生序列锚点不允许 actId/actRelativeFrame，收到 actRelativeFrame=${String(actRelativeFrame)}`,
       };
     }
   }
@@ -735,10 +664,12 @@ export function parseNoteInput(body: unknown): {ok: true; value: NoteInput} | {o
   }
   const result = validateNoteInput(body);
   if (!result.ok) {
+    // 把具体字段原因带进 `error`：客户端与测试都按可读文案定位问题。
+    const detail = result.issues.map((i) => i.message).join('；');
     return {
       ok: false,
       status: 400,
-      message: '请求字段校验失败',
+      message: detail.length > 0 ? `请求字段校验失败：${detail}` : '请求字段校验失败',
       issues: result.issues,
     };
   }
@@ -848,24 +779,4 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 
 export function newNoteId(): string {
   return crypto.randomUUID();
-}
-
-export function timelineMeta(state: TimelineState): {
-  timelines: Record<string, Timeline | null>;
-  timelineSource: Record<string, string>;
-  timelineErrors: Record<string, string[]>;
-  warnings: TimelineState['warnings'];
-  timelineBinding: TimelineState['binding'];
-} {
-  const timelines: Record<string, Timeline | null> = {};
-  for (const [id, source] of Object.entries(state.source)) {
-    timelines[id] = source === 'file' ? state.buckets[id] ?? null : null;
-  }
-  return {
-    timelines,
-    timelineSource: {...state.source},
-    timelineErrors: {...state.errors},
-    warnings: state.warnings,
-    timelineBinding: state.binding,
-  };
 }

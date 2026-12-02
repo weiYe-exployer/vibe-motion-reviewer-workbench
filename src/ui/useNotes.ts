@@ -1,25 +1,58 @@
 /** 意见状态与派生锚定（浏览器侧 hook）。
  *
  * - 读取 `/api/feedback`，本地保留 notes；
- * - 用 `deriveAnchor` 计算每条意见在当前时间轴下的状态（历史复核提示）；
+ * - 原生序列锚点按序列目录判定（R11-SEQ-04，六态）；
+ * - 旧锚点（非 `seq:`）**只读展示**，不参与序列校验、不标「需复核」；
  * - 增删改后重新拉取，保证与服务端真值一致。
  */
 
 import React from 'react';
 import type {AnchorResolution, Note, NoteInput} from '../shared/types.ts';
-import type {Timeline} from '../shared/frame-anchor.ts';
-import {deriveAnchor, type AnchorDerivation} from '../shared/frame-anchor.ts';
 import type {JsxManifest} from '../shared/jsx-manifest.ts';
 import {resolveAnchor} from '../shared/jsx-manifest.ts';
-import {ApiError, completeNote, createNote, deleteNote, getFeedback, handoffNote, reopenNote, supersedeNote, updateNote, withdrawNote} from './client.ts';
+import {
+  isNativeAnchor,
+  resolveNativeAnchor,
+  type NativeOutcome,
+  type SequenceCatalog,
+} from '../shared/sequence-anchor.ts';
+import {
+  ApiError,
+  completeNote,
+  createNote,
+  deleteNote,
+  getFeedback,
+  handoffNote,
+  reopenNote,
+  supersedeNote,
+  updateNote,
+  withdrawNote,
+} from './client.ts';
 
-export type AnchorView = AnchorDerivation;
+export type OutcomeSeverity = 'none' | 'info' | 'error';
+
+/** 单条意见的锚定视图（原生序列六态 + 旧锚点只读态）。 */
+export type AnchorView = {
+  /** 原生锚点六态；旧锚点固定 `legacy`。 */
+  outcome: NativeOutcome | 'legacy';
+  severity: OutcomeSeverity;
+  /** error 级为 true；info 级不算「需人工复核」。 */
+  needsReview: boolean;
+  /** 相对帧按当前窗口实时重算；无窗口时为存储值。 */
+  relativeFrame: number;
+  /** 原样保留的存储值（读路径绝不回写）。 */
+  derived: Note['frameAnchor'];
+  /** 是否原生序列锚点（`seq:` 前缀）。 */
+  native: boolean;
+  /** 合成级哨兵（`shotId === compositionId`）。 */
+  compositionLevel: boolean;
+};
 
 export type FrameResolution = {
   stored: Note['frameAnchor'];
   derived: Note['frameAnchor'];
-  outcome: AnchorDerivation['outcome'];
-  severity: AnchorDerivation['severity'];
+  outcome: AnchorView['outcome'];
+  severity: OutcomeSeverity;
   /** 仅非 error 级为 true（决策 4：帧锚失效时不得自动跳到另一幕）。 */
   autoJump: boolean;
 };
@@ -43,8 +76,7 @@ export type NotesState = {
 };
 
 export function useNotes(
-  timelines: Record<string, Timeline | null>,
-  timelineSource: Record<string, string>,
+  catalog: SequenceCatalog,
   jsxManifest: JsxManifest | null = null,
 ): NotesState {
   const [notes, setNotes] = React.useState<Note[]>([]);
@@ -120,15 +152,36 @@ export function useNotes(
 
   const anchorOf = React.useCallback(
     (note: Note): AnchorView => {
-      const table = timelines[note.compositionId] ?? null;
-      return deriveAnchor({
+      if (!isNativeAnchor(note.frameAnchor)) {
+        // 旧锚点只读：不校验、不标需复核、不改字节（设计 §5.2）。
+        return {
+          outcome: 'legacy',
+          severity: 'none',
+          needsReview: false,
+          relativeFrame: note.frameAnchor.shotRelativeFrame,
+          derived: note.frameAnchor,
+          native: false,
+          compositionLevel: note.frameAnchor.shotId === note.compositionId,
+        };
+      }
+      const resolved = resolveNativeAnchor({
         stored: note.frameAnchor,
-        compositionId: note.compositionId,
-        table,
-        tableInvalid: timelineSource[note.compositionId] === 'invalid',
+        catalog:
+          catalog.compositionId === note.compositionId
+            ? catalog
+            : {compositionId: note.compositionId, nodes: [], scan: 'scanning' as const},
       });
+      return {
+        outcome: resolved.outcome,
+        severity: resolved.severity,
+        needsReview: resolved.needsReview,
+        relativeFrame: resolved.relativeFrame,
+        derived: resolved.derived,
+        native: true,
+        compositionLevel: false,
+      };
     },
-    [timelines, timelineSource],
+    [catalog],
   );
 
   const frameResolutionOf = React.useCallback(

@@ -24,4 +24,8 @@
 | [feedback-ledger-test-design.md](feedback-ledger-test-design.md) | 台账式意见管理的测试设计：用例分层、隔离约束与验收矩阵。 |
 | [ui-nav-and-aspect-design.md](ui-nav-and-aspect-design.md) | 任意画幅支持（R9-ASPECT）与左侧导航/分幕分镜直选（R10-NAV）的实现设计：尺寸合法性防线与渲染期兜底、默认合成挑选、舞台缩放与点选容差、目录树与大纲数据契约、双轨时间轴、`label` 字段、DOM 契约与待评审未定项。 |
 | [ui-nav-and-aspect-test-design.md](ui-nav-and-aspect-test-design.md) | 上述两组的测试设计：独立夹具 `aspect-nav`、单测/集成/E2E 用例矩阵、v0.2.0 回归保护清单、红测留证要求与未定项分叉。 |
+| [remotion-native-timeline-design.md](remotion-native-timeline-design.md) | 复用 Remotion 原生序列与播控（R11-REMOTION-NATIVE，v0.4.0）的系统设计：`TSequence` 注册表采集、可见窗口公式与实测样例、结构键与原生锚点（`seq:` 前缀）、左侧大纲/面包屑/跳段/多轨时间轴契约、`timeline.json` 平滑退役、播控三件套、DOM 契约、既有测试演进矩阵与待裁决未定项。 |
+| [remotion-native-timeline-test-design.md](remotion-native-timeline-test-design.md) | 上述 v0.4.0 设计的测试设计：单测/集成/E2E 覆盖矩阵、`sequences` 夹具的窗口表与结构键、断言口径（扫描、重叠、旧锚点、播控容差）、需求→用例映射与口径说明。 |
+| [release-v0.4.0-tdd-evidence.md](release-v0.4.0-tdd-evidence.md) | v0.4.0（R11-REMOTION-NATIVE）独立红测：失败用例清单、复现命令与计数、原始失败摘录、参考实现自校验与阳性对照。 |
+| [release-v0.4.0-acceptance.md](release-v0.4.0-acceptance.md) | v0.4.0 独立全量验收：三条命令与计数、§15 逐项验收矩阵、6 处测试笔误修正说明、红测转绿核对与最终通过结论。 |
 | [remotion-act2-picking-research.md](remotion-act2-picking-research.md) | 以示例第二幕的齿轮和表盘说明 Remotion 如何生成画面，以及工作台如何判定 SVG 点选命中。 |

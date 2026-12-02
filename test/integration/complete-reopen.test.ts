@@ -600,7 +600,6 @@ test('CMP-03 完成 / 重开只写 review 目录，不产生额外文件', async
       const known =
         name.startsWith('feedback.') ||
         name.startsWith('.feedback.') ||
-        name === 'timeline.json' ||
         name.startsWith('.server.lock');
       assert.ok(known || before.has(name), `review 目录出现意料之外的文件：${name}`);
     }

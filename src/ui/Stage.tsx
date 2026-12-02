@@ -1,12 +1,29 @@
 import React from 'react';
-import {Player, type PlayerRef} from '@remotion/player';
+import {Player, PlayerInternals, type PlayerRef} from '@remotion/player';
 import type {Box, CompositionInfo, ElementFingerprint} from '../shared/types.ts';
 import {compositionToViewport, type Rect} from '../shared/geometry.ts';
 import {pickAt, compositionBoxOf, type PickContext, type PickResult} from './fingerprint.ts';
 import {isValidCompositionSize} from '../shared/composition.ts';
+import type {RawSequence} from '../shared/sequence-tree.ts';
 import {sourceLocationOf} from './source-location.ts';
 
 const MIN_BOX_PX = 8;
+
+/** 观察者 context 是 Player 内部 API（设计 §3.2）：能力探测失败时整体降级。 */
+const TimelineSequenceObserverContext = (
+  PlayerInternals as unknown as {
+    TimelineSequenceObserverContext?: React.Context<
+      ((sequences: unknown[]) => void) | null
+    >;
+  }
+).TimelineSequenceObserverContext;
+
+export type PlaybackRate = 0.5 | 1 | 1.5 | 2;
+
+export const PLAYBACK_RATES: readonly PlaybackRate[] = [0.5, 1, 1.5, 2];
+
+/** 播控区间：闭区间，直接透传 Player 的 `inFrame` / `outFrame`。 */
+export type PlaybackRange = {inFrame: number; outFrame: number} | null;
 
 export type StageHandle = {
   /** 舞台内容框的视口矩形；未挂载时返回 null。 */
@@ -26,6 +43,29 @@ type Props = {
   onStageReady?: (handle: StageHandle) => void;
   /** 已选中元素的组合坐标包围盒，用于画选中框。 */
   selectedBox?: Box | null;
+  /** 倍速（R11-PLAYER-01）：白名单值，直接透传 `<Player playbackRate>`。 */
+  playbackRate?: PlaybackRate;
+  /** 全局循环（R11-PLAYER-02）。 */
+  loop?: boolean;
+  /** 区间循环（R11-PLAYER-02）：闭区间，null = 全片。 */
+  range?: PlaybackRange;
+  /** 静音（R11-PLAYER-03）：仅挂载时生效，运行期用 `mute()/unmute()`。 */
+  muted?: boolean;
+  /** 序列观察者快照回调（R11-SEQ-01）；必须是稳定引用。 */
+  onSequences?: (sequences: RawSequence[]) => void;
+  /** 能力探测失败（观察者 context 不存在）。 */
+  onSequencesUnavailable?: () => void;
+  /** 扫描期间禁用点选。 */
+  scanning?: boolean;
+  /** 扫描进度（Stage 独占扫描；App 只负责展示与禁用）。 */
+  onScanProgress?: (progress: {
+    scanned: number;
+    total: number;
+    done: boolean;
+    skipped: boolean;
+  }) => void;
+  /** 静音状态同步（`mutechange` 事件，含外部改变）。 */
+  onMutedChange?: (muted: boolean) => void;
 };
 
 /**
@@ -45,6 +85,15 @@ export const Stage: React.FC<Props> = ({
   onPick,
   onStageReady,
   selectedBox,
+  playbackRate = 1,
+  loop = false,
+  range = null,
+  muted = true,
+  onSequences,
+  onSequencesUnavailable,
+  scanning = false,
+  onScanProgress,
+  onMutedChange,
 }) => {
   const playerRef = React.useRef<PlayerRef>(null);
   const wrapRef = React.useRef<HTMLDivElement>(null);
@@ -147,7 +196,135 @@ export const Stage: React.FC<Props> = ({
     else p.pause();
   }, [playing]);
 
-  const buildContext = React.useCallback((): PickContext | null => {
+  // ---- 序列采集（R11-SEQ-01）：观察者快照 + 一次受控全帧扫描 ----
+
+  // 快照与扫描共用同一份最新值；用 ref 保证稳定回调不会因为重渲染而重订阅。
+  const snapshotRef = React.useRef<RawSequence[]>([]);
+  const onSequencesRef = React.useRef(onSequences);
+  onSequencesRef.current = onSequences;
+  const scanProgressRef = React.useRef(onScanProgress);
+  scanProgressRef.current = onScanProgress;
+  const scanAbortRef = React.useRef<{skipped: boolean}>({skipped: false});
+  const scanningRef = React.useRef(false);
+
+  const observerMissing = TimelineSequenceObserverContext === undefined;
+  React.useEffect(() => {
+    if (observerMissing) onSequencesUnavailable?.();
+  }, [observerMissing, onSequencesUnavailable]);
+
+  /**
+   * 观察者回调必须是稳定引用：Player 内部用
+   * `useLayoutEffect([onTimelineSequenceChange, registry])` 订阅，引用变化会重订阅。
+   */
+  const handleSequences = React.useCallback((sequences: RawSequence[]) => {
+    snapshotRef.current = sequences;
+    onSequencesRef.current?.(sequences);
+    // 扫描期间的每次快照也计入进度（逐帧 seek 会触发新的挂载/注册）。
+    if (scanningRef.current) collectCurrentFrame();
+  }, []);
+
+  const collectedRef = React.useRef<Map<string, RawSequence>>(new Map());
+  const collectCurrentFrame = React.useCallback(() => {
+    for (const sequence of snapshotRef.current) {
+      if (typeof sequence.id === 'string') collectedRef.current.set(sequence.id, sequence);
+    }
+  }, []);
+
+  /**
+   * 切换合成（Stage 因 `key` 重挂载）后把播放头从 0 走到 `durationInFrames - 1`，
+   * 逐帧让出，收集每一帧的挂载结果。扫描结束回到 0。
+   *
+   * 上限与超时（设计 §3.4）：用户按「跳过」或超时（`max(2000ms, 帧数 × 8ms)`）后停止，
+   * 剩余序列靠实时快照继续补齐。
+   */
+  const [scan, setScan] = React.useState<{scanned: number; total: number; done: boolean}>({
+    scanned: 0,
+    total: composition.durationInFrames,
+    done: false,
+  });
+
+  React.useEffect(() => {
+    if (observerMissing || !component) {
+      setScan({scanned: composition.durationInFrames, total: composition.durationInFrames, done: true});
+      return;
+    }
+    const p = playerRef.current;
+    if (!p) return;
+    let cancelled = false;
+    scanAbortRef.current = {skipped: false};
+    scanningRef.current = true;
+    collectedRef.current = new Map();
+    const total = composition.durationInFrames;
+    const deadline = Date.now() + Math.max(2000, total * 8);
+    setScan({scanned: 0, total, done: false});
+
+    const finish = (skipped: boolean) => {
+      if (cancelled) return;
+      scanningRef.current = false;
+      p.seekTo(0);
+      pendingSeekRef.current = 0;
+      // 把扫描累积的节点一次性并入目录（避免逐帧 setState 抖动）。
+      onSequencesRef.current?.([...collectedRef.current.values()]);
+      setScan({scanned: total, total, done: true});
+      scanProgressRef.current?.({scanned: total, total, done: true, skipped});
+    };
+
+    void (async () => {
+      for (let f = 0; f < total; f++) {
+        if (cancelled) return;
+        if (scanAbortRef.current.skipped) {
+          finish(true);
+          return;
+        }
+        if (Date.now() > deadline) {
+          finish(true);
+          return;
+        }
+        pendingSeekRef.current = f;
+        p.seekTo(f);
+        // 让 React 提交这一帧的挂载与注册。
+        await Promise.resolve();
+        if (f % 16 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+        collectCurrentFrame();
+        if (f % 8 === 0 || f === total - 1) {
+          setScan({scanned: f + 1, total, done: false});
+          scanProgressRef.current?.({scanned: f + 1, total, done: false, skipped: false});
+        }
+      }
+      finish(false);
+    })();
+
+    return () => {
+      cancelled = true;
+      scanningRef.current = false;
+    };
+    // 只在 Stage 挂载（切合成）时扫描一次。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [observerMissing]);
+
+  const skipScan = React.useCallback(() => {
+    scanAbortRef.current.skipped = true;
+  }, []);
+
+  // ---- 播控：倍速 / 循环 / 区间 / 静音 ----
+
+  // `initiallyMuted` 只在挂载时生效（F23）：运行期必须走 ref。
+  React.useEffect(() => {
+    const p = playerRef.current;
+    if (!p) return;
+    if (muted) p.mute();
+    else p.unmute();
+  }, [muted]);
+
+  React.useEffect(() => {
+    const p = playerRef.current;
+    if (!p) return;
+    const onMuteChange = (e: {detail: {isMuted: boolean}}) => onMutedChange?.(e.detail.isMuted);
+    p.addEventListener('mutechange', onMuteChange as any);
+    return () => p.removeEventListener('mutechange', onMuteChange as any);
+  }, [onMutedChange]);
+
+    const buildContext = React.useCallback((): PickContext | null => {
     const rect = stageRect();
     const root = frameRef.current;
     if (!rect || !root) return null;
@@ -198,6 +375,37 @@ export const Stage: React.FC<Props> = ({
     },
     [picking, buildContext, onPick],
   );
+
+  // 观察者 Provider：context 缺失时退化成透明包裹，不抛错（设计 §3.2 能力探测）。
+  const ObserverProvider = observerMissing
+    ? null
+    : (TimelineSequenceObserverContext as unknown as {
+        Provider: React.ComponentType<{
+          value: ((sequences: unknown[]) => void) | null;
+          children: React.ReactNode;
+        }>;
+      }).Provider;
+  const observerValue = observerMissing
+    ? null
+    : (handleSequences as unknown as (sequences: unknown[]) => void);
+  const withObserver = (node: React.ReactNode): React.ReactNode =>
+    ObserverProvider ? <ObserverProvider value={observerValue}>{node}</ObserverProvider> : node;
+
+  const scanningOverlay = !scan.done ? (
+    <div className="sequence-scan" data-testid="sequence-scan" data-vibe-chrome="true">
+      <div className="sequence-scan__text">
+        正在扫描序列 {Math.min(scan.scanned, scan.total)}/{scan.total}
+      </div>
+      <button
+        type="button"
+        className="btn btn--ghost sequence-scan__skip"
+        data-testid="sequence-scan-skip"
+        onClick={skipScan}
+      >
+        跳过
+      </button>
+    </div>
+  ) : null;
 
   const overlay = (target: Box | null, className: string, testid: string) => {
     const rect = stageRect();
@@ -258,22 +466,30 @@ export const Stage: React.FC<Props> = ({
         data-composition-width={composition.width}
         data-composition-height={composition.height}
       >
-        <Player
-          ref={playerRef}
-          component={component}
-          inputProps={composition.defaultProps ?? {}}
-          durationInFrames={composition.durationInFrames}
-          compositionWidth={composition.width}
-          compositionHeight={composition.height}
-          fps={composition.fps}
-          numberOfSharedAudioTags={24}
-          controls={false}
-          clickToPlay={false}
-          doubleClickToFullscreen={false}
-          acknowledgeRemotionLicense
-          style={{width: '100%', height: '100%'}}
-        />
+        {withObserver(
+          <Player
+            ref={playerRef}
+            component={component}
+            inputProps={composition.defaultProps ?? {}}
+            durationInFrames={composition.durationInFrames}
+            compositionWidth={composition.width}
+            compositionHeight={composition.height}
+            fps={composition.fps}
+            numberOfSharedAudioTags={24}
+            controls={false}
+            clickToPlay={false}
+            doubleClickToFullscreen={false}
+            playbackRate={playbackRate}
+            loop={loop}
+            inFrame={range?.inFrame ?? null}
+            outFrame={range?.outFrame ?? null}
+            initiallyMuted={muted}
+            acknowledgeRemotionLicense
+            style={{width: '100%', height: '100%'}}
+          />,
+        )}
 
+        {scanningOverlay}
         {picking && (
           <div
             className="hit-layer"

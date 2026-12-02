@@ -1,8 +1,13 @@
-/** v0.3.0 任意画幅 + 左侧导航 E2E 公共设施。
+/** v0.3.0 任意画幅 + 左侧导航 E2E 公共设施（v0.4.0 演进：时间轴退役）。
  *
- * 与 `test/e2e/helpers.ts` 的区别：被测工程是 `test/fixtures/aspect-nav`
- * （6 个尺寸合法合成、两级 `<Folder>`、单合成时间轴），并额外提供
- * 导航就绪等待与「真实鼠标 + 方向键收敛」的精确跳帧。
+ * 被测工程是 `test/fixtures/aspect-nav`（6 个尺寸合法合成、两级 `<Folder>`、
+ * 主合成含两个**平级** `<Sequence>`：`Hero` 与 `Pic`，都是 `[0,300)`），
+ * 并额外提供导航就绪等待与「真实鼠标 + 方向键收敛」的精确跳帧。
+ *
+ * v0.4.0（R11-SEQ-05）：不再写 `timeline.json`、不再等 `timeline-banner`；
+ * 改为等序列扫描结束（`[data-testid=sequence-scan]` 消失）。
+ * 序列树的深度/Series/隐藏覆盖由 `test/e2e/sequence-helpers.ts` 与
+ * `sequence-tree.test.ts` 负责，本设施只保留「平级序列 + 目录树 + 画幅」路径。
  *
  * 隔离：夹具复制到 `<home>/tmp/vr-aspect-nav-<随机>`，review 目录
  * `mkdtemp` 唯一命名，服务 `port: 0`，浏览器 headless，交互只用真实鼠标键盘。
@@ -58,21 +63,11 @@ export function freshReviewDir(name: string): string {
   return uniqueDir(`vr-nav-review-${name}`);
 }
 
-function readFixtureTimeline(): unknown {
-  const file = path.join(FIXTURE, 'timeline.json');
-  return JSON.parse(fs.readFileSync(file, 'utf8'));
-}
-
 export async function openNavE2E(
   name: string,
-  opts: {viewport?: {width: number; height: number}; timeline?: unknown} = {},
+  opts: {viewport?: {width: number; height: number}} = {},
 ): Promise<NavE2E> {
   const reviewDir = freshReviewDir(name);
-  fs.writeFileSync(
-    path.join(reviewDir, 'timeline.json'),
-    JSON.stringify(opts.timeline ?? readFixtureTimeline()),
-  );
-
   const server = await startServer(resolveProject(FIXTURE, {reviewDir}), {
     port: 0,
     onLog: () => {},
@@ -82,6 +77,9 @@ export async function openNavE2E(
     viewport: opts.viewport ?? {width: 1440, height: 900},
   });
   const page = await context.newPage();
+  // 红测基线：缺失的 data-testid 应在 5s 内给出可读失败，而不是 30s 空转。
+  // 显式传入的 timeout 仍按各自的值生效。
+  page.setDefaultTimeout(5000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(`pageerror: ${String(e).slice(0, 300)}`));
   page.on('console', (m) => {
@@ -105,7 +103,7 @@ export async function openNavE2E(
   return {server, browser, context, page, reviewDir, at, stage, errors};
 }
 
-/** 等合成收割、注册与时间轴绑定完成（与既有 `anchor-helpers.waitReady` 同口径）。 */
+/** 等合成收割、注册与序列扫描结束。 */
 export async function waitWorkbench(page: Page): Promise<void> {
   await page.waitForSelector('[data-testid=composition-select]', {timeout: 30000});
   await page.waitForSelector('[data-composition-width]', {timeout: 30000});
@@ -116,13 +114,15 @@ export async function waitWorkbench(page: Page): Promise<void> {
     },
     {timeout: 30000},
   );
-  await page
-    .waitForFunction(
-      () => !document.querySelector('[data-testid=timeline-banner]')?.textContent?.includes('校验中'),
-      {timeout: 30000},
-    )
-    .catch(() => {});
   await page.waitForSelector('[data-testid=notes-panel]', {timeout: 30000});
+  // 扫描遮罩只在扫描期间存在；先给 1.5s 出现窗口，再等它消失。
+  const appeared = await page
+    .waitForSelector('[data-testid=sequence-scan]', {timeout: 1500})
+    .then(() => true)
+    .catch(() => false);
+  if (appeared) {
+    await page.waitForSelector('[data-testid=sequence-scan]', {state: 'detached', timeout: 30000});
+  }
 }
 
 export async function closeNavE2E(e: NavE2E): Promise<void> {

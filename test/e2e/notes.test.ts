@@ -12,10 +12,15 @@ import {
   readNotes,
   seekToFrame,
   currentFrame,
+  freshReviewDir,
+  FIXTURE,
   type E2E,
   MAIN,
   AT,
 } from './helpers.ts';
+import {uniqueDir} from '../support/fixtures.ts';
+
+const REPO = path.resolve(import.meta.dirname, '../..');
 
 let e: E2E;
 
@@ -130,112 +135,119 @@ test('R6 E2E 删除：点击删除后从列表与文件消失', async () => {
   assert.equal(items, 0);
 });
 
-test('R5-FRAME E2E 绝对帧复核：镜头表改动使帧越出原镜头 → UI 显示「需人工复核」', async () => {
-  // 用带镜头表的 review-dir 写入一条 S1 意见（通过 UI 直接创建）
-  const timeline = {
-    version: 1,
-    compositions: {
-      'Rich-16x9': {
-        version: 1,
-        fps: 30,
-        acts: [],
-        shots: [
-          {shotId: 'S1', start: 0, durationInFrames: 50, actId: null},
-          {shotId: 'S2', start: 50, durationInFrames: 250, actId: null},
-        ],
-      },
-    },
-  };
-  const timelinePath = path.join(e.reviewDir, 'timeline.json');
-  fs.writeFileSync(timelinePath, JSON.stringify(timeline));
-
-  // 重启服务让时间轴生效（同一 review-dir）
-  const {startServer} = await import('../../src/server/index.ts');
-  const {resolveProject} = await import('../../src/server/project.ts');
-  const {FIXTURE} = await import('./helpers.ts');
-  await closeE2E(e);
-  e = await openE2E('r6', {
-    viewport: {width: 1440, height: 900},
-    reviewDir: e.reviewDir,
+test('R11-SEQ-04 E2E 序列结构变化 → 原生锚点需复核；旧锚点不因无序列被误判', async () => {
+  // 时间轴已退役（R11-SEQ-05），复核只能由**被审工程序列结构**变化触发。
+  // 夹具 `e2e` 的 Rich 合成有 3 个平级 `<Sequence>`（Hero/Ghost/Pic），
+  // 这里先把夹具复制到独立目录改源码，验证两条读时判定：
+  //   1) 原生锚点（seq:）在序列消失后判 error → 显示「需人工复核」；
+  //   2) 旧锚点（S1 等历史镜头名）不因目录里找不到而被误判。
+  const copy = uniqueDir('vr-notes-split');
+  fs.cpSync(FIXTURE, copy, {
+    recursive: true,
+    filter: (src) => !src.includes(`${path.sep}node_modules`),
   });
-  await e.page.waitForTimeout(800);
+  fs.symlinkSync(path.join(REPO, 'node_modules'), path.join(copy, 'node_modules'), 'dir');
 
-  // 在 S1 内（帧 10）创建一条意见
-  await seekToFrame(e, 10, MAIN.durationInFrames);
-  await e.page.fill('[data-testid=note-text]', 'S1 内的意见');
-  await e.page.click('[data-testid=note-save]');
-  await e.page.waitForTimeout(1000);
+  const srcFile = path.join(copy, 'src/index.tsx');
+  const source = fs.readFileSync(srcFile, 'utf8');
+  const renamed = source.replace('name="Hero"', 'name="HeroRenamed"');
+  assert.notEqual(renamed, source, '未能在副本里改到 Hero 序列（夹具结构变了？）');
+  fs.writeFileSync(srcFile, renamed);
 
-  const saved = readNotes(e.reviewDir)[0];
-  assert.equal(saved.frameAnchor.shotId, 'S1', `期望锚到 S1，实际 ${saved.frameAnchor.shotId}`);
-  assert.equal(saved.frameAnchor.absoluteFrame, 10);
-
-  // 改表：S1 缩短为 [0,5)，帧 10 越出
-  const shrunk = {
-    version: 1,
-    compositions: {
-      'Rich-16x9': {
-        version: 1,
-        fps: 30,
-        acts: [],
-        shots: [
-          {shotId: 'S1', start: 0, durationInFrames: 5, actId: null},
-          {shotId: 'S2', start: 5, durationInFrames: 295, actId: null},
-        ],
+  const reviewDir = uniqueDir('vr-notes-split-review');
+  // 预置两条意见：一条原生锚点指向将被改名的 Hero，一条旧镜头锚点 S1。
+  const notes = [
+    {
+      id: 'seed-native',
+      status: 'open',
+      createdAt: '2026-11-30T00:00:00.000Z',
+      updatedAt: '2026-11-30T00:00:00.000Z',
+      compositionId: MAIN.id,
+      frameAnchor: {
+        absoluteFrame: 10,
+        shotId: 'seq:Hero#0',
+        shotRelativeFrame: 10,
+        actId: null,
+        actRelativeFrame: null,
       },
+      fingerprint: null,
+      category: 'other',
+      text: '原生锚点意见',
+      severity: 'normal',
+      agentReply: null,
+      verifiedAt: null,
     },
-  };
-  fs.writeFileSync(timelinePath, JSON.stringify(shrunk));
+    {
+      id: 'seed-legacy',
+      status: 'open',
+      createdAt: '2026-11-30T00:00:00.000Z',
+      updatedAt: '2026-11-30T00:00:00.000Z',
+      compositionId: MAIN.id,
+      frameAnchor: {absoluteFrame: 10, shotId: 'S1', shotRelativeFrame: 10, actId: 1, actRelativeFrame: 10},
+      fingerprint: null,
+      category: 'other',
+      text: '旧镜头锚点意见',
+      severity: 'normal',
+      agentReply: null,
+      verifiedAt: null,
+    },
+  ];
+  fs.writeFileSync(path.join(reviewDir, 'feedback.json'), `${JSON.stringify(notes, null, 2)}\n`);
 
-  await closeE2E(e);
-  e = await openE2E('r6', {
-    viewport: {width: 1440, height: 900},
-    reviewDir: e.reviewDir,
-  });
-  await e.page.waitForTimeout(1200);
+  const split = await openE2E('notes-split', {reviewDir});
+  try {
+    await split.page.waitForSelector('[data-testid=note-item]', {timeout: 30000});
+    await split.page.waitForTimeout(1200);
 
-  const review = await e.page.locator('[data-testid=note-review]').count();
-  assert.equal(review, 1, '帧越出原镜头后，UI 未显示「需人工复核」');
-  const text = (await e.page.textContent('[data-testid=note-review]')) ?? '';
-  assert.match(text, /需人工复核/);
+    const nativeItem = split.page.locator('[data-testid=note-item]').filter({hasText: '原生锚点意见'});
+    const legacyItem = split.page.locator('[data-testid=note-item]').filter({hasText: '旧镜头锚点意见'});
+    assert.equal(await nativeItem.count(), 1, '原生锚点意见未读出');
+    assert.equal(await legacyItem.count(), 1, '旧锚点意见未读出');
 
-  // R5.2：原 shotId 与绝对帧必须保留展示（在条目头部，不要求复核文案里重复）
-  const item = (await e.page.textContent('[data-testid=note-item]')) ?? '';
-  assert.match(item, /帧 10/, '绝对帧未保留展示');
-  assert.match(item, /S1/, '原镜头 ID 未保留展示');
+    // 原生锚点：序列改名 → 需复核，原键与绝对帧保留展示。
+    const nativeText = (await nativeItem.textContent()) ?? '';
+    assert.match(nativeText, /需人工复核/, '序列消失后原生锚点应提示需复核');
+    assert.match(nativeText, /Hero#0/, '原序列键应保留展示');
+    assert.match(nativeText, /帧 10/, '绝对帧应保留展示');
+
+    // 旧锚点：不因「目录里没有 S1」被误判。
+    const legacyText = (await legacyItem.textContent()) ?? '';
+    assert.doesNotMatch(legacyText, /需人工复核/, '旧锚点不得因无序列被误判需复核');
+    assert.match(legacyText, /帧 10/);
+
+    // 落盘值一个字节都不改。
+    const onDisk = readNotes(reviewDir);
+    assert.deepEqual(onDisk.find((n) => n.id === 'seed-native').frameAnchor, notes[0].frameAnchor);
+    assert.deepEqual(onDisk.find((n) => n.id === 'seed-legacy').frameAnchor, notes[1].frameAnchor);
+  } finally {
+    await closeE2E(split);
+  }
 });
 
-test('R5-FRAME E2E 表被移除 → 真实镜头锚显示需复核', async () => {
-  const timelinePath = path.join(e.reviewDir, 'timeline.json');
-  const withTable = {
-    version: 1,
-    compositions: {
-      'Rich-16x9': {
-        version: 1,
-        fps: 30,
-        acts: [],
-        shots: [{shotId: 'S1', start: 0, durationInFrames: 300, actId: null}],
-      },
-    },
-  };
-  fs.writeFileSync(timelinePath, JSON.stringify(withTable));
-  await closeE2E(e);
-  e = await openE2E('r6', {viewport: {width: 1440, height: 900}, reviewDir: e.reviewDir});
-  await e.page.waitForTimeout(800);
+test('R11-SEQ-05 E2E review/timeline.json 存在时无提示条、不影响新建意见', async () => {
+  const reviewDir = freshReviewDir('ignored-timeline');
+  fs.writeFileSync(path.join(reviewDir, 'timeline.json'), '{ not json at all');
+  const s = await openE2E('ignored-timeline', {reviewDir});
+  try {
+    await s.page.waitForTimeout(600);
+    assert.equal(
+      await s.page.locator('[data-testid=timeline-banner]').count(),
+      0,
+      '时间轴提示条应已退役（R11-SEQ-05）',
+    );
+    const body = await s.page.evaluate(() => document.body.innerText);
+    assert.doesNotMatch(body, /timeline\.json/);
 
-  await seekToFrame(e, 10, MAIN.durationInFrames);
-  await e.page.fill('[data-testid=note-text]', '有表的意见');
-  await e.page.click('[data-testid=note-save]');
-  await e.page.waitForTimeout(1000);
-  assert.equal(readNotes(e.reviewDir)[0].frameAnchor.shotId, 'S1');
-
-  // 移除整张表（删文件）
-  fs.rmSync(timelinePath, {force: true});
-  await closeE2E(e);
-  e = await openE2E('r6', {viewport: {width: 1440, height: 900}, reviewDir: e.reviewDir});
-  await e.page.waitForTimeout(1200);
-
-  assert.equal(await e.page.locator('[data-testid=note-review]').count(), 1, '表被移除后未提示复核');
+    await seekToFrame(s, 10, MAIN.durationInFrames);
+    await s.page.fill('[data-testid=note-text]', '非法时间轴不影响新建');
+    await s.page.click('[data-testid=note-save]');
+    await s.page.waitForTimeout(800);
+    const saved = readNotes(reviewDir).find((n) => n.text === '非法时间轴不影响新建');
+    assert.ok(saved, 'timeline.json 非法时新建意见失败');
+    assert.match(saved.frameAnchor.shotId, /^(seq:|Rich-16x9)/);
+  } finally {
+    await closeE2E(s);
+  }
 });
 
 test('R6 E2E 全程无 console error / pageerror', async () => {

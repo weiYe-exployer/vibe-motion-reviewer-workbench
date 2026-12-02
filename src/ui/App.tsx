@@ -2,20 +2,17 @@ import React from 'react';
 import {Internals} from 'remotion';
 import type {CompositionInfo, ElementFingerprint, JsxAnchorInput, Note, NoteInput} from '../shared/types.ts';
 import type {JsxManifest} from '../shared/jsx-manifest.ts';
-import type {Timeline} from '../shared/frame-anchor.ts';
-import {anchorFromFrame} from '../shared/frame-anchor.ts';
 import {pickDefaultComposition, sizeVerdict, aspectBadge, compositionOptionState} from '../shared/composition.ts';
+import {anchorFromSequence} from '../shared/sequence-anchor.ts';
+import {displayableNodes, groupByDepth} from '../shared/sequence-tree.ts';
 import {
-  actAtFrame,
-  actLabel,
-  nextActTarget,
-  nextShotTarget,
-  prevActTarget,
-  prevShotTarget,
-  shotAtFrame,
-  shotLabel,
-} from '../shared/timeline-nav.ts';
-import {Stage, type StageHandle} from './Stage.tsx';
+  nextGroupTarget,
+  nextSegmentTarget,
+  prevGroupTarget,
+  prevSegmentTarget,
+} from '../shared/sequence-nav.ts';
+import {Stage, type PlaybackRange, type PlaybackRate, type StageHandle, PLAYBACK_RATES} from './Stage.tsx';
+import {useSequences} from './useSequences.ts';
 import {Timeline as TimelineBar} from './Timeline.tsx';
 import {NotesPanel, type DraftContext} from './NotesPanel.tsx';
 import {NavPanel, type FolderInfo, type HarvestedComposition, type NavTab} from './NavPanel.tsx';
@@ -200,10 +197,6 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
     })();
   }, [harvest]);
 
-  const timelines: Record<string, Timeline | null> = meta?.timelines ?? {};
-  const timelineSource = meta?.timelineSource ?? {};
-  const notesApi = useNotes(timelines, timelineSource, jsxManifest);
-
   // 默认合成：共享挑选实现（剔除非法尺寸、非 Scene- 优先、-16x9 次序提示）。
   React.useEffect(() => {
     if (!harvest || compositionId) return;
@@ -217,9 +210,15 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
   }, [harvest, compositionId]);
 
   const component = compositionId ? harvest?.components[compositionId] ?? null : null;
-  const table = compositionId ? timelines[compositionId] ?? null : null;
-  const binding = meta?.timelineBinding ?? 'pending';
-  const source = compositionId ? timelineSource[compositionId] : undefined;
+
+  // 序列目录（R11-SEQ-01）：扫描 + 实时合并，按合成隔离。
+  const sequences = useSequences(
+    compositionId,
+    composition?.durationInFrames ?? 0,
+    frame,
+  );
+  const catalog = sequences.catalog;
+  const notesApi = useNotes(catalog, jsxManifest);
 
   /** 切换合成：两条入口（`<select>` 与导航目录项）共用同一处理函数。 */
   const switchComposition = React.useCallback(
@@ -245,7 +244,12 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
 
   const draft: DraftContext | null = React.useMemo(() => {
     if (!compositionId) return null;
-    const anchor = anchorFromFrame(frame, compositionId, table, composition?.durationInFrames);
+    const anchor = anchorFromSequence(
+      frame,
+      compositionId,
+      sequences.innermost,
+      composition?.durationInFrames,
+    );
     if (!anchor.ok) return null;
     return {
       compositionId,
@@ -257,7 +261,7 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
   }, [
     compositionId,
     frame,
-    table,
+    sequences.innermost,
     composition?.durationInFrames,
     draftFingerprint,
     draftJsxAnchor,
@@ -356,6 +360,21 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
     [notesApi],
   );
 
+  // 播控（R11-PLAYER-01…03）：倍速/循环是用户偏好，切合成不丢；区间随合成重置。
+  // 注意：这些 hooks 必须位于早返回（无合成时的 loading 屏）之前，否则会破坏 Hook 顺序。
+  const [playbackRate, setPlaybackRate] = React.useState<PlaybackRate>(1);
+  const [loop, setLoop] = React.useState(false);
+  const [muted, setMuted] = React.useState(true);
+  const [range, setRange] = React.useState<PlaybackRange>(null);
+  const [rangeMessage, setRangeMessage] = React.useState<string | null>(null);
+
+  const compositionIdForRange = compositionId;
+  React.useEffect(() => {
+    // 切换合成：区间锁定必须清空（Stage 因 key 重挂载，旧区间已无意义）。
+    setRange(null);
+    setRangeMessage(null);
+  }, [compositionIdForRange]);
+
   const seekTo = React.useCallback((f: number) => {
     setPlaying(false);
     setFrame(f);
@@ -379,27 +398,79 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
   const size = sizeVerdict(composition.width, composition.height);
   const viewComposition = composition as unknown as CompositionInfo;
 
-  const currentShot = shotAtFrame(table, frame);
-  const currentAct = actAtFrame(table, frame);
-  const currentShotId = currentShot?.shotId ?? null;
+  // 目录切换有一次性滞后：只在目录已属于当前合成时才使用命中结果，
+  // 否则切合成瞬间会短暂沿用上一个合成的序列（勾选框/面包屑随之闪动）。
+  const catalogReady = sequences.catalog.compositionId === compositionId;
+  const hitPath = catalogReady ? sequences.hitPath : [];
+  const innermost = catalogReady ? sequences.innermost : null;
+  // 「有序列」= 去掉隐藏、媒体与空隐式包装后的可见节点（零序列合成回退单轨）。
+  const visibleSequences = displayableNodes(sequences.catalog.nodes);
+  const hasSequences = visibleSequences.length > 0;
+  const scanning = sequences.catalog.scan === 'scanning';
+  const unavailable = sequences.catalog.scan === 'unavailable';
+  const noSequenceReason = unavailable
+    ? '当前 Remotion 版本不支持序列采集'
+    : '当前合成没有序列';
 
-  const canJump = table !== null;
-  const jumpTitle = canJump ? undefined : '该合成无可用时间轴';
-  const prevAct = canJump ? prevActTarget(table, frame) : null;
-  const nextAct = canJump ? nextActTarget(table, frame) : null;
-  const prevShot = canJump ? prevShotTarget(table, frame) : null;
-  const nextShot = canJump ? nextShotTarget(table, frame) : null;
+  const prevAct = prevGroupTarget(sequences.catalog.nodes, frame);
+  const nextAct = nextGroupTarget(sequences.catalog.nodes, frame);
+  const prevShot = prevSegmentTarget(sequences.catalog.nodes, frame);
+  const nextShot = nextSegmentTarget(sequences.catalog.nodes, frame);
 
-  const breadcrumbAct = !canJump
-    ? '无时间轴'
-    : currentShot
-      ? currentShot.actId === null
-        ? '未分幕'
-        : actLabel(currentAct ?? {actId: currentShot.actId, start: 0, durationInFrames: 0})
-      : currentAct
-        ? actLabel(currentAct)
-        : '—';
-  const breadcrumbShot = !canJump ? '—' : currentShot ? shotLabel(currentShot) : '镜头外';
+  // 面包屑路径（R11-SEQ-02）：隐藏节点与媒体节点不出现；无可见序列时 `—`。
+  // 超过 3 段时折叠中间段为 `…`，完整路径放进 title。
+  const breadcrumbNames = hitPath.map((n) => n.name);
+  const breadcrumbPath =
+    breadcrumbNames.length === 0
+      ? '—'
+      : breadcrumbNames.length <= 3
+        ? breadcrumbNames.join(' / ')
+        : `${breadcrumbNames[0]} / … / ${breadcrumbNames[breadcrumbNames.length - 1]}`;
+  const breadcrumbTitle =
+    breadcrumbNames.length > 3 ? breadcrumbNames.join(' / ') : undefined;
+  // 结构键链本身就是最内层节点的完整键（`A#0/B#0/C#0`），不能再按层拼接。
+  const breadcrumbDataPath =
+    hitPath.length > 0 ? hitPath[hitPath.length - 1].key : '';
+
+  // 序列多轨（R11-SEQ-03）：按可见祖先 depth 分轨，depth ≥ 2 收敛到第 3 行。
+  const sequenceRows = groupByDepth(sequences.catalog.nodes);
+  const currentKeys = sequences.currentKeys;
+
+  /** 锁定/清除当前序列区间（闭区间，且必须满足 Player 的 `in < out`）。 */
+  const toggleLoopSequence = (): void => {
+    if (range !== null) {
+      setRange(null);
+      setRangeMessage(null);
+      return;
+    }
+    if (!innermost) {
+      setRangeMessage('当前帧不在任何序列内，无法区间循环');
+      return;
+    }
+    const outFrame = Math.min(
+      innermost.absFrom + innermost.absDuration - 1,
+      composition.durationInFrames - 1,
+    );
+    const inFrame = innermost.absFrom;
+    if (innermost.absDuration < 2 || composition.durationInFrames < 2 || outFrame <= inFrame) {
+      setRangeMessage('该序列不足 2 帧，无法区间循环');
+      return;
+    }
+    setRangeMessage(null);
+    setRange({inFrame, outFrame});
+  };
+
+  // 锁定期间手动跳到区间外：保留锁，只标记「待重锁」（裁决 U8）。
+  const rangeStale =
+    range !== null && (frame < range.inFrame || frame > range.outFrame);
+  const lockedName = range
+    ? sequences.catalog.nodes.find((n) => n.absFrom === range.inFrame)?.name ?? null
+    : null;
+  const rangeHint = range
+    ? rangeStale
+      ? `已跳到区间外，播放将回到锁定区间 ${range.inFrame}–${range.outFrame}`
+      : `循环区间 ${range.inFrame}–${range.outFrame}${lockedName ? `（${lockedName}）` : ''}`
+    : rangeMessage ?? '';
 
   return (
     <div className="app">
@@ -454,9 +525,13 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
             {String(composition.width)}×{String(composition.height)}
           </span>
           <span className="topbar__sep">/</span>
-          <span data-testid="breadcrumb-act">{breadcrumbAct}</span>
-          <span className="topbar__sep">/</span>
-          <span data-testid="breadcrumb-shot">{breadcrumbShot}</span>
+          <span
+            data-testid="breadcrumb-path"
+            data-path={breadcrumbDataPath}
+            title={breadcrumbTitle}
+          >
+            {breadcrumbPath}
+          </span>
         </div>
 
         <div className="topbar__readout">
@@ -475,7 +550,11 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
         </div>
       )}
 
-      {meta && <TimelineBanner binding={binding} source={source} errors={meta.timelineErrors} compositionId={compositionId} />}
+      {unavailable && (
+        <div className="banner banner--info" data-testid="sequence-capability-warning" role="status">
+          当前 Remotion 版本不支持序列采集，已回退单轨
+        </div>
+      )}
 
       <main className="main">
         <NavPanel
@@ -483,9 +562,10 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
           folders={harvest.folders}
           activeId={compositionId}
           onSelect={switchComposition}
-          table={table}
-          timelineSource={source}
-          timelineErrors={compositionId ? meta?.timelineErrors?.[compositionId] : undefined}
+          sequences={visibleSequences}
+          scan={sequences.catalog.scan}
+          hitPath={hitPath}
+          currentKeys={currentKeys}
           frame={frame}
           notes={notesApi.notes}
           onSeek={seekTo}
@@ -507,6 +587,15 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
           onStageReady={(handle) => {
             stageHandle.current = handle;
           }}
+          playbackRate={playbackRate}
+          loop={loop}
+          range={range}
+          muted={muted}
+          scanning={scanning}
+          onSequences={sequences.onSnapshot}
+          onSequencesUnavailable={sequences.markUnavailable}
+          onScanProgress={sequences.onScanProgress}
+          onMutedChange={setMuted}
           selectedBox={
             selectedNote?.compositionId === composition.id && selectedNote.fingerprint
               ? selectedNote.fingerprint.bbox
@@ -522,8 +611,8 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
           resolutionOf={notesApi.resolutionOf}
           draft={draft}
           jsxManifest={jsxManifest}
-          currentShotId={currentShotId}
-          hasTimeline={table !== null}
+          currentSequenceKey={innermost?.key ?? null}
+          hasSequences={hasSequences}
           onSelect={handleSelectNote}
           onCreate={createNote}
           onUpdate={async (input) => {
@@ -604,40 +693,105 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
             className="btn btn--ghost"
             data-testid="btn-prev-act"
             disabled={prevAct === null}
-            title={jumpTitle ?? '上一幕'}
+            title={prevAct === null ? noSequenceReason : '上一组'}
             onClick={() => prevAct !== null && seekTo(prevAct)}
           >
-            ⏮幕
+            ⏮组
           </button>
           <button
             type="button"
             className="btn btn--ghost"
             data-testid="btn-next-act"
             disabled={nextAct === null}
-            title={jumpTitle ?? '下一幕'}
+            title={nextAct === null ? noSequenceReason : '下一组'}
             onClick={() => nextAct !== null && seekTo(nextAct)}
           >
-            幕⏭
+            组⏭
           </button>
           <button
             type="button"
             className="btn btn--ghost"
             data-testid="btn-prev-shot"
             disabled={prevShot === null}
-            title={jumpTitle ?? '上一镜'}
+            title={prevShot === null ? noSequenceReason : '上一段'}
             onClick={() => prevShot !== null && seekTo(prevShot)}
           >
-            ⏮镜
+            ⏮段
           </button>
           <button
             type="button"
             className="btn btn--ghost"
             data-testid="btn-next-shot"
             disabled={nextShot === null}
-            title={jumpTitle ?? '下一镜'}
+            title={nextShot === null ? noSequenceReason : '下一段'}
             onClick={() => nextShot !== null && seekTo(nextShot)}
           >
-            镜⏭
+            段⏭
+          </button>
+
+          <span className="transport__divider" />
+
+          <label className="transport__rate">
+            倍速
+            <select
+              data-testid="playback-rate"
+              value={String(playbackRate)}
+              onChange={(e) => {
+                const next = Number(e.target.value) as PlaybackRate;
+                if (PLAYBACK_RATES.includes(next)) setPlaybackRate(next);
+              }}
+            >
+              {PLAYBACK_RATES.map((rate) => (
+                <option key={rate} value={String(rate)}>
+                  {rate}x
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className={`btn ${loop ? 'btn--active' : 'btn--ghost'}`}
+            data-testid="btn-loop"
+            aria-pressed={loop}
+            onClick={() => setLoop((v) => !v)}
+            title="全局循环"
+          >
+            循环
+          </button>
+          <button
+            type="button"
+            className={`btn ${range !== null ? 'btn--active' : 'btn--ghost'}`}
+            data-testid="btn-loop-sequence"
+            aria-pressed={range !== null}
+            data-stale={rangeStale ? 'true' : undefined}
+            disabled={!innermost && range === null}
+            title={
+              !innermost && range === null
+                ? unavailable
+                  ? '当前 Remotion 版本不支持序列采集'
+                  : hasSequences
+                    ? '当前帧不在任何序列内'
+                    : '当前合成没有序列'
+                : '锁定当前序列区间'
+            }
+            onClick={toggleLoopSequence}
+          >
+            锁定区间
+          </button>
+          {/* 始终挂载：解锁后只清空文本，避免测试与辅助技术失去该节点。
+              用独立类名，避免抢占 `.transport__hint`（点选拒绝提示）的选择器。 */}
+          <span className="transport__loop-hint" data-testid="loop-range-hint">
+            {rangeHint}
+          </span>
+          <button
+            type="button"
+            className={`btn ${muted ? 'btn--active' : 'btn--ghost'}`}
+            data-testid="btn-mute"
+            aria-pressed={muted}
+            onClick={() => setMuted((v) => !v)}
+            title={muted ? '取消静音' : '静音'}
+          >
+            {muted ? '🔇' : '🔊'}
           </button>
 
           <span className="transport__divider" />
@@ -662,7 +816,9 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
         <TimelineBar
           composition={viewComposition}
           frame={frame}
-          table={table}
+          sequences={visibleSequences}
+          rows={sequenceRows}
+          currentKeys={currentKeys}
           notes={notesApi.notes}
           onSeek={seekTo}
           onPickNote={handlePickNoteFromTimeline}
@@ -670,36 +826,6 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
       </footer>
     </div>
   );
-};
-
-const TimelineBanner: React.FC<{
-  binding: string;
-  source: string | undefined;
-  errors: Record<string, string[]>;
-  compositionId: string | null;
-}> = ({binding, source, errors, compositionId}) => {
-  if (binding === 'pending') {
-    return (
-      <div className="banner banner--pending" data-testid="timeline-banner">
-        时间轴校验中（等待合成元数据）
-      </div>
-    );
-  }
-  if (source === 'invalid' && compositionId) {
-    return (
-      <div className="banner banner--error" data-testid="timeline-banner">
-        该合成时间轴无效：{(errors[compositionId] ?? []).join('；')}
-      </div>
-    );
-  }
-  if (source === 'none') {
-    return (
-      <div className="banner banner--info" data-testid="timeline-banner">
-        该合成无镜头表：意见只锚定到合成 + 绝对帧，改动后无法自动复核
-      </div>
-    );
-  }
-  return null;
 };
 
 function timecode(frame: number, fps: number): string {

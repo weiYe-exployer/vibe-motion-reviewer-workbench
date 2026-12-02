@@ -4,8 +4,6 @@
  */
 
 import type {AnchorResolution, JsxAnchor, Note} from './types.ts';
-import type {Timeline} from './frame-anchor.ts';
-import {deriveAnchor} from './frame-anchor.ts';
 
 /** `mm:ss.ff`，ff 为帧（5084 @30fps → '02:49.14'）。 */
 export function formatTimecode(frame: number, fps: number): string {
@@ -23,9 +21,12 @@ export function escapeMdInline(text: string): string {
 }
 
 export type RenderOptions = {
-  /** 按合成 ID 提供该合成的时间轴桶，用于分组顺序与 fps。 */
-  timelines?: Record<string, Timeline | null>;
-  /** 无时间轴时的兜底帧率，缺省 30。 */
+  /**
+   * 按合成 ID 提供该合成的 fps（v0.4.0：时间轴退役，MD 只需要帧率）。
+   * 键序即合成注册顺序，用于分组排序。
+   */
+  compositionFps?: Record<string, number>;
+  /** 无该合成 fps 时的兜底帧率，缺省 30。 */
   defaultFps?: number;
   /** 为 true 时在首行输出 srcHash 注释（供 JSON/MD 自愈比对，保持幂等）。 */
   srcHash?: string;
@@ -49,7 +50,6 @@ type Group = {
   shotId: string;
   notes: Note[];
   compositionOrder: number;
-  shotOrder: number;
   minFrame: number;
 };
 
@@ -59,8 +59,7 @@ type Group = {
  * - 按 `(compositionId, shotId)` 分组：同名镜头在不同合成下分别成组，
  *   标题带合成 ID，避免主片与分幕合成的 `S11` 混为一谈。
  * - 组内按 `absoluteFrame` 升序，同帧按 `id` 升序。
- * - 组顺序：先按合成在 `timelines` 中的出现顺序（无则按组内最小帧），
- *   合成内再按镜头表顺序；合成级锚点组排在其合成末尾。
+ * - 组顺序（裁决 U10）：合成在 `compositionFps` 中的注册顺序 → 组内首帧 → `shotId` 字典序。
  * - `fingerprint === null` 标注「整帧」，不渲染元素描述与包围盒。
  */
 export function renderFeedbackMd(
@@ -117,7 +116,8 @@ function groupNotes(notes: readonly Note[], options: RenderOptions): Group[] {
   const byKey = new Map<string, {compositionId: string; shotId: string; notes: Note[]}>();
   for (const note of notes) {
     const compositionId = note.compositionId;
-    const shotId = effectiveShotId(note, options);
+    // v0.4.0（裁决 U10）：直接用落盘 shotId 分组，不再按时间轴重算镜头名。
+    const shotId = note.frameAnchor.shotId;
     const key = `${compositionId}\u0000${shotId}`;
     const bucket = byKey.get(key);
     if (bucket) bucket.notes.push(note);
@@ -134,53 +134,25 @@ function groupNotes(notes: readonly Note[], options: RenderOptions): Group[] {
       shotId,
       notes: sorted,
       compositionOrder: compositionOrder(compositionId, options),
-      shotOrder: shotOrder(shotId, compositionId, options),
       minFrame: sorted[0].frameAnchor.absoluteFrame,
     });
   }
 
+  // 分组顺序（裁决 U10）：合成注册顺序 → 组内首帧 → shotId 字典序。
   groups.sort(
     (a, b) =>
       a.compositionOrder - b.compositionOrder ||
-      // 无时间轴时按合成 ID 字典序，保证新增意见不会重排已有分组（幂等且稳定）。
       cmp(a.compositionId, b.compositionId) ||
-      a.shotOrder - b.shotOrder ||
       a.minFrame - b.minFrame ||
       cmp(a.shotId, b.shotId),
   );
   return groups;
 }
 
-/**
- * 分组用的镜头 ID。
- *
- * 有该合成的时间轴时，按**绝对帧在当前表中实际所属的镜头**分组——
- * 这样镜头改名/重排后 MD 会跟着变（F1），而不是永远停在旧名字上。
- * 找不到（表里没有任何镜头覆盖该帧）时退回存储值，原锚点在正文里照常展示。
- */
-function effectiveShotId(note: Note, options: RenderOptions): string {
-  const table = options.timelines?.[note.compositionId];
-  if (!table) return note.frameAnchor.shotId;
-  const {absoluteFrame} = note.frameAnchor;
-  const covering = table.shots.find(
-    (shot) => absoluteFrame >= shot.start && absoluteFrame < shot.start + shot.durationInFrames,
-  );
-  return covering ? covering.shotId : note.frameAnchor.shotId;
-}
-
-/** 合成顺序：`timelines` 里给出的顺序优先，其余按字典序兜底（保持幂等）。 */
+/** 合成顺序：`compositionFps` 里给出的顺序优先，其余按字典序兜底（保持幂等）。 */
 function compositionOrder(compositionId: string, options: RenderOptions): number {
-  const keys = options.timelines ? Object.keys(options.timelines) : [];
+  const keys = options.compositionFps ? Object.keys(options.compositionFps) : [];
   const index = keys.indexOf(compositionId);
-  return index === -1 ? Number.MAX_SAFE_INTEGER : index;
-}
-
-function shotOrder(shotId: string, compositionId: string, options: RenderOptions): number {
-  // 合成级锚点（shotId === compositionId）没有镜头顺序，排在各组最后。
-  if (shotId === compositionId) return Number.MAX_SAFE_INTEGER;
-  const timeline = options.timelines?.[compositionId];
-  if (!timeline) return Number.MAX_SAFE_INTEGER;
-  const index = timeline.shots.findIndex((shot) => shot.shotId === shotId);
   return index === -1 ? Number.MAX_SAFE_INTEGER : index;
 }
 
@@ -220,11 +192,10 @@ function renderNote(note: Note, ordinal: number, options: RenderOptions): string
     );
   }
 
-  const review = describeAnchorStatus(note, options);
-  if (review) {
-    lines.push(review);
-  } else if (note.frameAnchor.shotId === note.compositionId) {
-    lines.push('- 锚定：合成级（该帧不属于任何镜头）');
+  // 时间轴已退役（R11-SEQ-05）：MD 不再派生锚定状态，也不再把旧锚点标成「需复核」。
+  // 合成级哨兵锚仍显式标注，便于人读区分「整片」与「序列内」。
+  if (note.frameAnchor.shotId === note.compositionId) {
+    lines.push('- 锚定：合成级（该帧不属于任何序列）');
   }
 
   lines.push(`- 意见：${escapeMdInline(note.text)}`);
@@ -239,56 +210,6 @@ function renderNote(note: Note, ordinal: number, options: RenderOptions): string
     lines.push(`- Agent 回复：${escapeMdInline(note.agentReply)}`);
   }
   return lines;
-}
-
-/**
- * 有该合成的时间轴时，渲染派生的锚定状态。
- *
- * 这一步让 MD 投影**依赖时间轴**：镜头被删/改名、幕表变化、表被移除都会改变输出，
- * 从而 `healMarkdown` 的整份比对能发现并重渲染（而不是只看 JSON hash）。
- * 只做展示，**不改写** note 的存储锚点（R5.2「原值必须保留展示」）。
- */
-function describeAnchorStatus(note: Note, options: RenderOptions): string | null {
-  if (!options.timelines) return null;
-  if (!(note.compositionId in options.timelines)) return null;
-
-  const table = options.timelines[note.compositionId];
-  const {outcome, derived} = deriveAnchor({
-    stored: note.frameAnchor,
-    compositionId: note.compositionId,
-    table,
-  });
-
-  switch (outcome) {
-    case 'exact':
-      if (
-        derived.shotId === note.frameAnchor.shotId &&
-        derived.shotRelativeFrame === note.frameAnchor.shotRelativeFrame &&
-        derived.actId === note.frameAnchor.actId &&
-        derived.actRelativeFrame === note.frameAnchor.actRelativeFrame
-      ) {
-        return null;
-      }
-      return `- 锚定：镜头内第 ${derived.shotRelativeFrame} 帧${
-        derived.actId === null ? '' : `，第 ${derived.actId} 幕内第 ${derived.actRelativeFrame} 帧`
-      }`;
-    case 'shot-missing':
-      return `- 锚定：**需人工复核** —— 原镜头 \`${note.frameAnchor.shotId}\` 已不在当前时间轴（绝对帧 ${note.frameAnchor.absoluteFrame} 保留）`;
-    case 'frame-outside-shot':
-      return `- 锚定：**需人工复核** —— 绝对帧 ${note.frameAnchor.absoluteFrame} 已不在原镜头 \`${note.frameAnchor.shotId}\` 内（原值保留）`;
-    case 'table-absent-for-real-anchor':
-      return `- 锚定：**需人工复核** —— 该合成的时间轴缺失，无法核实镜头 \`${note.frameAnchor.shotId}\`（绝对帧 ${note.frameAnchor.absoluteFrame} 保留）`;
-    case 'table-invalid':
-      return '- 锚定：**需人工复核** —— 该合成的时间轴无效，无法核实';
-    case 'adoptable':
-      return '- 锚定：可采纳新镜头表（当前为合成级锚定，需显式采纳）';
-    case 'frame-in-gap':
-      return '- 锚定：合成级（该帧在当前时间轴中不属于任何镜头）';
-    case 'composition-level':
-      return '- 锚定：合成级（创建时无镜头表）';
-    default:
-      return null;
-  }
 }
 
 /**
@@ -427,9 +348,10 @@ function firstLine(text: string): string {  const line = text.split(/\r\n|\r|\n/
   return line.length > 0 ? line : '（无标题）';
 }
 
+/** fps 兜底链（设计 §6.1）：compositionFps → defaultFps → 30。 */
 function fpsFor(note: Note, options: RenderOptions): number {
-  const timelineFps = options.timelines?.[note.compositionId]?.fps;
-  if (typeof timelineFps === 'number' && timelineFps > 0) return timelineFps;
+  const compositionFps = options.compositionFps?.[note.compositionId];
+  if (typeof compositionFps === 'number' && compositionFps > 0) return compositionFps;
   if (typeof options.defaultFps === 'number' && options.defaultFps > 0) {
     return options.defaultFps;
   }

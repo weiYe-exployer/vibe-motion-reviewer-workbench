@@ -2,9 +2,14 @@
  *
  * 与 `render/pick/notes` 三个夹具用例的区别：
  * - 这里**用真实 CLI**（`bin/vibe-review.mjs`）打开仓库内的示例项目，走用户实际路径；
- * - 时间轴用**仓库里的** `examples/review-animation/timeline.json`（复制到 ~/tmp review-dir，源文件不写）；
+ * - v0.4.0（R11-SEQ-05）：不再复制/改写 `timeline.json`；序列树直接来自被审工程的
+ *   两个 `<Sequence>`（`Act1-深海浮游` [0,90)、`Act2-机械剖面` [90,390)）；
  * - 断言两幕的半开区间、锚定边界 89/90、两幕各自随帧变化、跨幕跳转、
- *   稳定元素点选与源码定位、两幕意见落盘重载、时间轴副本变更后的复核提示。
+ *   稳定元素点选与源码定位、两幕意见落盘重载。
+ *
+ * 结构键断言用**后缀匹配**：示例组件根是 `<AbsoluteFill>`，它会注册成隐式序列
+ * （设计 F8/R2），因此原生键形如 `<AbsoluteFill>#0/Act1-深海浮游#0`。
+ * 断言 `^seq:.*Act1-深海浮游#0$` 既锁定「锚到哪一段」，又不把隐式父链写死。
  *
  * 不访问 how-we-see，不使用其资源或依赖。
  */
@@ -22,11 +27,10 @@ import {
   currentFrame,
   type CliE2E,
 } from './helpers.ts';
-import {userHome} from '../support/fixtures.ts';
+import {userHome, uniqueDir} from '../support/fixtures.ts';
 
 const REPO = path.resolve(import.meta.dirname, '../..');
 const EXAMPLE = path.join(REPO, 'examples/review-animation');
-const TIMELINE_SRC = path.join(EXAMPLE, 'timeline.json');
 
 const COMP = 'ReviewDemo-16x9';
 /** 示例规格（examples/review-animation/README.md §1、timeline.json）：
@@ -49,7 +53,6 @@ before(async () => {
   fs.mkdirSync(shotsDir, {recursive: true});
   e = await openE2EProject({
     projectDir: EXAMPLE,
-    timelineSource: TIMELINE_SRC,
     viewport: {width: 1440, height: 900},
   });
 });
@@ -144,21 +147,28 @@ test('示例：合成规格为 ReviewDemo-16x9 / 1920×1080 / 30fps / 390 帧', 
   assert.ok(Math.abs(stage.width / stage.height - 16 / 9) < 0.02, '舞台不是 16:9');
 });
 
-test('示例：时间轴两条镜头带为 A1 90 帧、A2 300 帧（0–90 / 90–390）', async () => {
-  const shots = await e.page.$$eval('.timeline__shot', (nodes) =>
-    nodes.map((n) => ({title: n.getAttribute('title') ?? '', style: n.getAttribute('style') ?? ''})),
+test('示例：底部两条序列块为 Act1-深海浮游 90 帧、Act2-机械剖面 300 帧', async () => {
+  const blocks = await e.page.$$eval('[data-testid=timeline-sequence]', (nodes) =>
+    nodes.map((n) => ({
+      key: n.getAttribute('data-sequence-key') ?? '',
+      title: n.getAttribute('title') ?? '',
+      style: n.getAttribute('style') ?? '',
+    })),
   );
-  assert.equal(shots.length, 2, `期望两条镜头带，实际 ${shots.length}`);
-  assert.match(shots[0].title, new RegExp(`A1 · ${ACT1_FRAMES}f`));
-  assert.match(shots[1].title, new RegExp(`A2 · ${TOTAL - ACT1_FRAMES}f`));
+  const act1 = blocks.find((b) => b.key.endsWith('Act1-深海浮游#0'));
+  const act2 = blocks.find((b) => b.key.endsWith('Act2-机械剖面#0'));
+  assert.ok(act1, `缺 Act1-深海浮游 序列块：${JSON.stringify(blocks.map((b) => b.key))}`);
+  assert.ok(act2, `缺 Act2-机械剖面 序列块：${JSON.stringify(blocks.map((b) => b.key))}`);
 
-  // 镜头带按帧比例定位：A1 从 0% 起，A2 从 90/390 ≈ 23.08% 起。
+  // 序列块按帧比例定位：Act1 从 0% 起，Act2 从 90/390 ≈ 23.08% 起。
   const leftOf = (style: string) => Number(/left:\s*([\d.]+)%/.exec(style)?.[1] ?? NaN);
-  assert.equal(leftOf(shots[0].style), 0);
+  assert.equal(leftOf(act1!.style), 0);
   assert.ok(
-    Math.abs(leftOf(shots[1].style) - (ACT1_FRAMES / TOTAL) * 100) < 0.5,
-    `A2 起点应在 ${((ACT1_FRAMES / TOTAL) * 100).toFixed(2)}%，实际 ${shots[1].style}`,
+    Math.abs(leftOf(act2!.style) - (ACT1_FRAMES / TOTAL) * 100) < 0.5,
+    `Act2 起点应在 ${((ACT1_FRAMES / TOTAL) * 100).toFixed(2)}%，实际 ${act2!.style}`,
   );
+  // 旧镜头色带退役
+  assert.equal(await e.page.locator('.timeline__shot').count(), 0);
 });
 
 // ---------------------------------------------------------------- 每一幕确实随帧变化
@@ -215,14 +225,12 @@ test('示例：跨幕跳转（60 → 240 → 60）帧号与画面都对得上', 
 
 // ---------------------------------------------------------------- 锚定边界
 
-test('示例：锚定边界 89 属于 A1、90 属于 A2（半开区间）', async () => {
+test('示例：锚定边界 89 属于 Act1、90 属于 Act2（半开区间，原生锚点）', async () => {
   const lastAct1 = ACT1_FRAMES - 1; // 89
   const firstAct2 = ACT1_FRAMES; // 90
 
-  // 89 → A1 / act1 / rel 89
   assert.equal(await gotoFrame(lastAct1), lastAct1);
   await saveNote(`边界 ${lastAct1}`);
-  // 90 → A2 / act2 / rel 0
   assert.equal(await gotoFrame(firstAct2), firstAct2);
   await saveNote(`边界 ${firstAct2}`);
 
@@ -231,20 +239,17 @@ test('示例：锚定边界 89 属于 A1、90 属于 A2（半开区间）', asyn
   const nAct2Start = notes.find((n) => n.text === `边界 ${firstAct2}`);
   assert.ok(nAct1End && nAct2Start, '边界意见未落盘');
 
-  assert.deepEqual(nAct1End.frameAnchor, {
-    absoluteFrame: lastAct1,
-    shotId: 'A1',
-    shotRelativeFrame: lastAct1,
-    actId: 1,
-    actRelativeFrame: lastAct1,
-  });
-  assert.deepEqual(nAct2Start.frameAnchor, {
-    absoluteFrame: firstAct2,
-    shotId: 'A2',
-    shotRelativeFrame: 0,
-    actId: 2,
-    actRelativeFrame: 0,
-  });
+  assert.equal(nAct1End.frameAnchor.absoluteFrame, lastAct1);
+  assert.match(nAct1End.frameAnchor.shotId, /^seq:.*Act1-深海浮游#0$/);
+  assert.equal(nAct1End.frameAnchor.shotRelativeFrame, lastAct1);
+  assert.equal(nAct1End.frameAnchor.actId, null);
+  assert.equal(nAct1End.frameAnchor.actRelativeFrame, null);
+
+  assert.equal(nAct2Start.frameAnchor.absoluteFrame, firstAct2);
+  assert.match(nAct2Start.frameAnchor.shotId, /^seq:.*Act2-机械剖面#0$/);
+  assert.equal(nAct2Start.frameAnchor.shotRelativeFrame, 0);
+  assert.equal(nAct2Start.frameAnchor.actId, null);
+  assert.equal(nAct2Start.frameAnchor.actRelativeFrame, null);
 });
 
 // ---------------------------------------------------------------- 点选 + 源码定位
@@ -262,8 +267,8 @@ test('示例：第一幕稳定元素各点一次（信标 circle + data-review-i
   assert.ok(note.fingerprint.sourceLocation, '缺 sourceLocation');
   assert.match(note.fingerprint.sourceLocation.file, /Act1\.tsx$/);
   assert.ok(note.fingerprint.bbox.width > 0);
-  assert.equal(note.frameAnchor.shotId, 'A1');
-  assert.equal(note.frameAnchor.actId, 1);
+  assert.match(note.frameAnchor.shotId, /^seq:.*Act1-深海浮游#0$/);
+  assert.equal(note.frameAnchor.actId, null);
 });
 
 test('示例：第二幕稳定元素各点一次（齿轮 + 源码定位 Act2.tsx）', async () => {
@@ -278,13 +283,13 @@ test('示例：第二幕稳定元素各点一次（齿轮 + 源码定位 Act2.ts
   assert.equal(note.fingerprint.dataReviewId, 'act2-gear');
   assert.ok(note.fingerprint.sourceLocation, '缺 sourceLocation');
   assert.match(note.fingerprint.sourceLocation.file, /Act2\.tsx$/);
-  assert.equal(note.frameAnchor.shotId, 'A2');
-  assert.equal(note.frameAnchor.actId, 2);
+  assert.match(note.frameAnchor.shotId, /^seq:.*Act2-机械剖面#0$/);
+  assert.equal(note.frameAnchor.actId, null);
 });
 
 // ---------------------------------------------------------------- 两幕意见重载
 
-test('示例：两幕意见落盘后在 UI 重载仍完整（shot / act / frame 都在）', async () => {
+test('示例：两幕意见落盘后在 UI 重载仍完整（序列键 / 帧都在）', async () => {
   const before = readNotes(e.reviewDir);
   assert.ok(before.length >= 2, `落盘意见过少：${before.length}`);
 
@@ -298,8 +303,8 @@ test('示例：两幕意见落盘后在 UI 重载仍完整（shot / act / frame 
   const joined = items.join('\n');
   assert.match(joined, /第一幕 信标/);
   assert.match(joined, /第二幕 齿轮/);
-  assert.match(joined, /A1/);
-  assert.match(joined, /A2/);
+  assert.match(joined, /Act1-深海浮游/);
+  assert.match(joined, /Act2-机械剖面/);
   assert.match(joined, /帧 45/);
   assert.match(joined, /帧 240/);
 
@@ -307,9 +312,9 @@ test('示例：两幕意见落盘后在 UI 重载仍完整（shot / act / frame 
   const after = readNotes(e.reviewDir);
   const act1 = after.find((n) => n.text === '第一幕 信标');
   const act2 = after.find((n) => n.text === '第二幕 齿轮');
-  assert.equal(act1.frameAnchor.shotId, 'A1');
+  assert.match(act1.frameAnchor.shotId, /^seq:.*Act1-深海浮游#0$/);
   assert.equal(act1.frameAnchor.absoluteFrame, 45);
-  assert.equal(act2.frameAnchor.shotId, 'A2');
+  assert.match(act2.frameAnchor.shotId, /^seq:.*Act2-机械剖面#0$/);
   assert.equal(act2.frameAnchor.absoluteFrame, 240);
 });
 
@@ -339,54 +344,67 @@ test('示例：导出两幕截图到 ~/tmp（绝对路径见断言消息）', as
   console.log(`[截图] 第二幕 240 帧：${act2Path}`);
 });
 
-// ---------------------------------------------------------------- 时间轴副本变更 → 复核提示
+// ---------------------------------------------------------------- 序列结构变化 → 复核提示
 
-test('示例：时间轴副本变更后，历史锚点显示「需人工复核」且原值保留', async () => {
-  const timelinePath = path.join(e.reviewDir, 'timeline.json');
-  const original = JSON.parse(fs.readFileSync(timelinePath, 'utf8'));
+test('示例：原生锚点在序列结构变化后显示「需人工复核」且原值保留', async () => {
+  // 时间轴不再是输入（R11-SEQ-05），复核只能由**被审工程的序列结构**变化触发。
+  // 示例工程只读，因此复制到 ~/tmp 改副本：把第一幕的 `<Sequence>` 拆成两段，
+  // 使第一幕意见的结构键（`…/Act1-深海浮游#0`）在重建后不存在。
+  const copy = uniqueDir('vr-example-split');
+  fs.cpSync(EXAMPLE, copy, {
+    recursive: true,
+    // 只排除 `node_modules` 与 review 输出目录本身。
+    // 不能写 `includes('/review')`：示例目录名 `review-animation` 会被误伤，副本变空。
+    filter: (src) => {
+      const base = path.basename(src);
+      return base !== 'node_modules' && base !== 'review';
+    },
+  });
+  fs.symlinkSync(path.join(REPO, 'node_modules'), path.join(copy, 'node_modules'), 'dir');
 
-  // 把 A1 缩短到 30 帧，使第一幕意见（帧 45）越出原镜头（落到新 A2 区间）
-  const shrunk = JSON.parse(JSON.stringify(original));
-  shrunk.compositions[COMP].shots = [
-    {shotId: 'A1', start: 0, durationInFrames: 30, actId: 1},
-    {shotId: 'A2', start: 30, durationInFrames: TOTAL - 30, actId: 2},
-  ];
-  shrunk.compositions[COMP].acts = [
-    {actId: 1, start: 0, durationInFrames: 30},
-    {actId: 2, start: 30, durationInFrames: TOTAL - 30},
-  ];
-  fs.writeFileSync(timelinePath, JSON.stringify(shrunk, null, 2));
+  // 改副本前先记下示例里已有的意见（`e.reviewDir` 是 ~/tmp 唯一目录，源工程不受影响）。
+  const existing = readNotes(e.reviewDir);
+  const act1Note = existing.find((n) => n.text === '第一幕 信标');
+  assert.ok(act1Note, '前置：第一幕意见应已落盘');
+  assert.match(act1Note.frameAnchor.shotId, /^seq:.*Act1-深海浮游#0$/);
 
-  // 重启 CLI 让新时间轴生效（review-dir 不变，意见保留）
+  const srcFile = path.join(copy, 'src/index.tsx');
+  const source = fs.readFileSync(srcFile, 'utf8');
+  const changed = source.replace(
+    'name="Act1-深海浮游"',
+    'name="Act1a-深海浮游"',
+  );
+  assert.notEqual(changed, source, '未能在副本里改到第一幕的 <Sequence>（示例结构变了？）');
+  fs.writeFileSync(srcFile, changed);
+
   await e.context.close();
   await e.browser.close();
   await e.stopCli();
 
   e = await openE2EProject({
-    projectDir: EXAMPLE,
+    projectDir: copy,
     reviewDir: e.reviewDir,
     viewport: {width: 1440, height: 900},
   });
   await e.page.waitForSelector('[data-testid=note-item]', {timeout: 30000});
-  await e.page.waitForTimeout(1200);
+  await e.page.waitForTimeout(1500);
 
   const reviewCount = await e.page.locator('[data-testid=note-review]').count();
-  assert.ok(reviewCount >= 1, '时间轴变更后未出现「需人工复核」提示');
-
+  assert.ok(reviewCount >= 1, '序列结构变化后未出现「需人工复核」提示');
   const reviewText = (await e.page.textContent('[data-testid=note-review]')) ?? '';
   assert.match(reviewText, /需人工复核/);
 
-  // 原 shotId 与绝对帧必须保留展示（R5.2：不得静默错位）
+  // 原锚点与绝对帧必须保留展示（R5.2：不得静默错位）
   const items = (await e.page.textContent('[data-testid=notes-list]')) ?? '';
   assert.match(items, /帧 45/, '绝对帧未保留');
-  assert.match(items, /A1/, '原镜头 ID 未保留');
+  assert.match(items, /Act1-深海浮游/, '原序列键未保留展示');
 
   // 落盘值未被改写
   const notes = readNotes(e.reviewDir);
-  const act1 = notes.find((n) => n.text === '第一幕 信标');
-  assert.equal(act1.frameAnchor.absoluteFrame, 45);
-  assert.equal(act1.frameAnchor.shotId, 'A1');
-  assert.equal(act1.frameAnchor.shotRelativeFrame, 45);
+  const stored = notes.find((n) => n.text === '第一幕 信标');
+  assert.equal(stored.frameAnchor.absoluteFrame, 45);
+  assert.equal(stored.frameAnchor.shotId, act1Note.frameAnchor.shotId);
+  assert.equal(stored.frameAnchor.shotRelativeFrame, 45);
 });
 
 test('示例：全程无 console error / pageerror', async () => {

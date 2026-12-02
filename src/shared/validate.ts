@@ -20,7 +20,6 @@ import type {
   NoteSeverity,
   NoteStatus,
 } from './types.ts';
-import type {Act, Shot, Timeline, TimelineFile} from './frame-anchor.ts';
 import {isSafeProjectRelative} from './jsx-manifest.ts';
 
 export const NOTE_STATUSES: readonly NoteStatus[] = [
@@ -59,8 +58,11 @@ export const NOTE_CATEGORIES: readonly NoteCategory[] = [
 
 export const NOTE_SEVERITIES: readonly NoteSeverity[] = ['blocker', 'normal', 'nit'];
 
-/** 时间轴可选显示名长度上限（导航宽 240px 的展示约束，超长拒绝而非截断）。 */
-export const LABEL_MAX_LENGTH = 80;
+/** `shotId` 长度上限：结构键被截断到 200 字符内（设计 §3.6），校验同口径。 */
+export const SHOT_ID_MAX_LENGTH = 200;
+
+/** 原生序列锚点前缀（`shotId = "seq:" + 结构键`，裁决 U3）。 */
+export const NATIVE_PREFIX = 'seq:';
 
 /**
  * 客户端**不得**提交的台账字段（服务端生成，§16.2）。
@@ -156,11 +158,22 @@ export function validateFrameAnchor(v: unknown): ValidationResult<FrameAnchor> {
   const shotId = v.shotId;
   if (typeof shotId !== 'string' || shotId.length === 0) {
     issues.push({path: 'frameAnchor.shotId', message: '必须是非空字符串'});
+  } else if (shotId.length > SHOT_ID_MAX_LENGTH) {
+    issues.push({
+      path: 'frameAnchor.shotId',
+      message: `shotId 超过 ${SHOT_ID_MAX_LENGTH} 字符`,
+    });
   }
 
   const shotRelativeFrame = v.shotRelativeFrame;
   if (!isNonNegativeInt(shotRelativeFrame)) {
     issues.push({path: 'frameAnchor.shotRelativeFrame', message: '必须是非负整数'});
+  } else if (isNonNegativeInt(absoluteFrame) && shotRelativeFrame > absoluteFrame) {
+    // absFrom ≥ 0 的必要条件：相对帧不可能大于绝对帧。
+    issues.push({
+      path: 'frameAnchor.shotRelativeFrame',
+      message: '序列内相对帧不得大于绝对帧',
+    });
   }
 
   const actId = v.actId;
@@ -171,6 +184,24 @@ export function validateFrameAnchor(v: unknown): ValidationResult<FrameAnchor> {
   const actRelativeFrame = v.actRelativeFrame;
   if (actRelativeFrame !== null && !isNonNegativeInt(actRelativeFrame)) {
     issues.push({path: 'frameAnchor.actRelativeFrame', message: '必须是非负整数或 null'});
+  }
+
+  // 原生序列锚点（`seq:` 前缀）没有「幕」语义（裁决 U4）：混写必须显式拒绝，
+  // 否则读路径会把两套语义混在一起，历史意见也会被误判。
+  const native = typeof shotId === 'string' && shotId.startsWith(NATIVE_PREFIX);
+  if (native) {
+    if (actId !== null) {
+      issues.push({
+        path: 'frameAnchor.actId',
+        message: `原生序列锚点不允许 actId/actRelativeFrame，收到 actId=${String(actId)}`,
+      });
+    }
+    if (actRelativeFrame !== null) {
+      issues.push({
+        path: 'frameAnchor.actRelativeFrame',
+        message: `原生序列锚点不允许 actId/actRelativeFrame，收到 actRelativeFrame=${String(actRelativeFrame)}`,
+      });
+    }
   }
 
   if (issues.length > 0) return {ok: false, issues};
@@ -931,296 +962,6 @@ export function validateFrozenSnapshot(v: unknown): ValidationResult<FrozenSnaps
       fingerprint,
     },
   };
-}
-
-/**
- * 单合成时间轴（桶）契约校验。纯校验，不做加载或适配。
- *
- * 不变式（补充 2 §1.1 的 1–4 + 主笔记 §7A.3）：
- * - shots / acts 按 start 升序；shotId 唯一；durationInFrames >= 1；start >= 0；
- * - 相邻镜头不重叠（允许空隙）；actId 非 null 时必须在 acts 中；acts 可为空；
- * - **不变式 7**：shotId 不得等于 `opts.compositionId`（该字符串是合成级锚点哨兵）。
- * `opts.fps` / `opts.durationInFrames` 提供时额外校验帧率一致性与越界（V1 绑定校验）。
- */
-export function validateTimeline(
-  v: unknown,
-  opts: {fps?: number; durationInFrames?: number; compositionId?: string} = {},
-): ValidationResult<Timeline> {
-  if (!isRecord(v)) return fail('timeline', '必须是对象');
-  const issues: ValidationIssue[] = [];
-
-  if (v.version !== undefined && v.version !== 1) {
-    issues.push({path: 'version', message: '必须是 1（桶内可省略）'});
-  }
-
-  const fps = v.fps;
-  if (!isFiniteNumber(fps) || fps <= 0) {
-    issues.push({path: 'fps', message: '必须是正数'});
-  } else if (typeof opts.fps === 'number' && fps !== opts.fps) {
-    issues.push({
-      path: 'fps',
-      message: `时间轴 fps=${fps} 与合成 fps=${opts.fps} 不一致`,
-    });
-  }
-
-  const actsResult = parseActs(v.acts, issues);
-  // 绑定校验（V1）：幕区间不得越过合成总帧数（与镜头越界同口径）。
-  if (typeof opts.durationInFrames === 'number') {
-    for (const act of actsResult) {
-      const end = act.start + act.durationInFrames;
-      if (end > opts.durationInFrames) {
-        issues.push({
-          path: `acts[${actsResult.indexOf(act)}]`,
-          message: `超出合成总帧数（${end} > ${opts.durationInFrames}）`,
-        });
-      }
-    }
-  }
-  const shotsResult = parseShots(v.shots, actsResult, issues, opts);
-
-  if (issues.length > 0) return {ok: false, issues};
-  return {
-    ok: true,
-    value: {
-      version: 1,
-      fps: fps as number,
-      shots: shotsResult,
-      acts: actsResult,
-    },
-  };
-}
-
-export type TimelineFileIssue = ValidationIssue & {compositionId: string | null};
-
-export type TimelineFileResult =
-  | {ok: true; value: TimelineFile; warnings: TimelineFileWarning[]}
-  | {ok: false; issues: TimelineFileIssue[]};
-
-export type TimelineFileWarning = {
-  code: 'unknown-composition' | 'no-composition-covered';
-  compositionId: string | null;
-};
-
-/**
- * 多合成时间轴文件校验（补充 2 §1.1 / §2）。**只做 V0 结构校验**，
- * 不接触项目实际合成列表（那属 V1 绑定校验，需浏览器收割后才有）。
- *
- * - 外层必须 `{version:1, compositions:{...}}`（糖衣归一化由加载层负责，不在此处）。
- * - 每个桶单独校验；任一桶失败 → 整体失败（V0 致命，补充 2 §5.2）。
- * - `opts.compositionIds` 提供时，表里出现项目不存在的合成 → 警告而非失败（§2）。
- */
-export function validateTimelineFile(
-  v: unknown,
-  opts: {compositionIds?: readonly string[]} = {},
-): TimelineFileResult {
-  if (!isRecord(v)) {
-    return {ok: false, issues: [{path: 'timeline', message: '必须是对象', compositionId: null}]};
-  }
-
-  const issues: TimelineFileIssue[] = [];
-  if (v.version !== 1) {
-    issues.push({path: 'version', message: '必须是 1', compositionId: null});
-  }
-
-  const rawBuckets = v.compositions;
-  if (!isRecord(rawBuckets)) {
-    issues.push({
-      path: 'compositions',
-      message: '必须是按合成 ID 分桶的对象',
-      compositionId: null,
-    });
-    return {ok: false, issues};
-  }
-
-  const compositions: Record<string, Timeline> = {};
-  for (const compositionId of Object.keys(rawBuckets)) {
-    const bucket = validateTimeline(rawBuckets[compositionId], {compositionId});
-    if (!bucket.ok) {
-      for (const issue of bucket.issues) {
-        issues.push({
-          path: `compositions["${compositionId}"].${issue.path}`,
-          message: issue.message,
-          compositionId,
-        });
-      }
-      continue;
-    }
-    compositions[compositionId] = bucket.value;
-  }
-
-  if (issues.length > 0) return {ok: false, issues};
-
-  const warnings: TimelineFileWarning[] = [];
-  const known = opts.compositionIds;
-  if (known) {
-    const knownSet = new Set(known);
-    for (const compositionId of Object.keys(compositions)) {
-      if (!knownSet.has(compositionId)) {
-        warnings.push({code: 'unknown-composition', compositionId});
-      }
-    }
-    if (known.length > 0 && !known.some((id) => id in compositions)) {
-      warnings.push({code: 'no-composition-covered', compositionId: null});
-    }
-  }
-
-  return {ok: true, value: {version: 1, compositions}, warnings};
-}
-
-function parseActs(raw: unknown, issues: ValidationIssue[]): Act[] {
-  if (!Array.isArray(raw)) {
-    issues.push({path: 'acts', message: '必须是数组（可为空）'});
-    return [];
-  }
-  const acts: Act[] = [];
-  const seen = new Set<number>();
-  let prevEnd = -Infinity;
-
-  raw.forEach((item, index) => {
-    const base = `acts[${index}]`;
-    if (!isRecord(item)) {
-      issues.push({path: base, message: '必须是对象'});
-      return;
-    }
-    const {actId, start, durationInFrames} = item;
-    if (!isNonNegativeInt(actId)) {
-      issues.push({path: `${base}.actId`, message: '必须是非负整数'});
-    } else if (seen.has(actId)) {
-      issues.push({path: `${base}.actId`, message: `重复的 actId：${actId}`});
-    } else {
-      seen.add(actId);
-    }
-    if (!isNonNegativeInt(start)) {
-      issues.push({path: `${base}.start`, message: '必须是非负整数'});
-    } else {
-      if (start < prevEnd) {
-        issues.push({path: `${base}.start`, message: '必须按 start 升序且不重叠'});
-      }
-      if (isNonNegativeInt(durationInFrames) && durationInFrames >= 1) {
-        prevEnd = start + durationInFrames;
-      }
-    }
-    if (!isNonNegativeInt(durationInFrames) || durationInFrames < 1) {
-      issues.push({path: `${base}.durationInFrames`, message: '必须是 >= 1 的整数'});
-    }
-    const label = parseOptionalLabel(item.label, `${base}.label`, issues);
-    if (isNonNegativeInt(actId) && isNonNegativeInt(start) && isNonNegativeInt(durationInFrames)) {
-      acts.push({actId, start, durationInFrames, ...(label !== undefined ? {label} : {})});
-    }
-  });
-
-  return acts;
-}
-
-function parseShots(
-  raw: unknown,
-  acts: readonly Act[],
-  issues: ValidationIssue[],
-  opts: {fps?: number; durationInFrames?: number; compositionId?: string},
-): Shot[] {
-  if (!Array.isArray(raw)) {
-    issues.push({path: 'shots', message: '必须是数组'});
-    return [];
-  }
-  const shots: Shot[] = [];
-  const seen = new Set<string>();
-  const actIds = new Set(acts.map((act) => act.actId));
-  let prevEnd = -Infinity;
-
-  raw.forEach((item, index) => {
-    const base = `shots[${index}]`;
-    if (!isRecord(item)) {
-      issues.push({path: base, message: '必须是对象'});
-      return;
-    }
-    const {shotId, start, durationInFrames, actId} = item;
-
-    if (typeof shotId !== 'string' || shotId.length === 0) {
-      issues.push({path: `${base}.shotId`, message: '必须是非空字符串'});
-    } else if (seen.has(shotId)) {
-      issues.push({path: `${base}.shotId`, message: `重复的 shotId：${shotId}`});
-    } else if (opts.compositionId !== undefined && shotId === opts.compositionId) {
-      issues.push({
-        path: `${base}.shotId`,
-        message: `shotId 不得等于 compositionId（${opts.compositionId} 是合成级锚点哨兵）`,
-      });
-    } else {
-      seen.add(shotId);
-    }
-
-    if (!isNonNegativeInt(start)) {
-      issues.push({path: `${base}.start`, message: '必须是非负整数'});
-    } else if (start < prevEnd) {
-      issues.push({path: `${base}.start`, message: '必须按 start 升序且不与前一镜头重叠'});
-    }
-
-    if (!isNonNegativeInt(durationInFrames) || durationInFrames < 1) {
-      issues.push({path: `${base}.durationInFrames`, message: '必须是 >= 1 的整数'});
-    }
-
-    if (actId !== null) {
-      if (!isNonNegativeInt(actId)) {
-        issues.push({path: `${base}.actId`, message: '必须是非负整数或 null'});
-      } else if (!actIds.has(actId)) {
-        issues.push({path: `${base}.actId`, message: `引用了不存在的 actId：${actId}`});
-      }
-    }
-
-    if (
-      isNonNegativeInt(start) &&
-      isNonNegativeInt(durationInFrames) &&
-      durationInFrames >= 1
-    ) {
-      prevEnd = start + durationInFrames;
-      if (
-        typeof opts.durationInFrames === 'number' &&
-        prevEnd > opts.durationInFrames
-      ) {
-        issues.push({
-          path: `${base}`,
-          message: `超出合成总帧数（${prevEnd} > ${opts.durationInFrames}）`,
-        });
-      }
-    }
-
-    if (
-      typeof shotId === 'string' &&
-      shotId.length > 0 &&
-      isNonNegativeInt(start) &&
-      isNonNegativeInt(durationInFrames) &&
-      durationInFrames >= 1 &&
-      (actId === null || isNonNegativeInt(actId))
-    ) {
-      const label = parseOptionalLabel(item.label, `${base}.label`, issues);
-      shots.push({
-        shotId,
-        start,
-        durationInFrames,
-        actId: actId as number | null,
-        ...(label !== undefined ? {label} : {}),
-      });
-    }
-  });
-
-  return shots;
-}
-
-/** 可选 `label`：缺失合法；存在时必须是非空（trim 后）且 ≤ 80 字符的字符串。 */
-function parseOptionalLabel(
-  raw: unknown,
-  path: string,
-  issues: ValidationIssue[],
-): string | undefined {
-  if (raw === undefined) return undefined;
-  if (typeof raw !== 'string' || raw.trim().length === 0) {
-    issues.push({path, message: 'label 必须是非空字符串'});
-    return undefined;
-  }
-  if (raw.length > LABEL_MAX_LENGTH) {
-    issues.push({path, message: `label 不能超过 ${LABEL_MAX_LENGTH} 个字符`});
-    return undefined;
-  }
-  return raw;
 }
 
 function fail(path: string, message: string): {ok: false; issues: ValidationIssue[]} {

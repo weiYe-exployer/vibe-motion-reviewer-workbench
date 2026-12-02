@@ -23,7 +23,6 @@ import {openE2EProject, enablePicking, readNotes, type CliE2E} from './helpers.t
 
 const REPO = path.resolve(import.meta.dirname, '../..');
 const EXAMPLE = path.join(REPO, 'examples/review-animation');
-const TIMELINE_SRC = path.join(EXAMPLE, 'timeline.json');
 
 const COMP = 'ReviewDemo-16x9';
 /** 示例总帧数（A1 90 + A2 300）。第二幕为 [90, 390)。 */
@@ -51,7 +50,6 @@ let e: CliE2E;
 before(async () => {
   e = await openE2EProject({
     projectDir: EXAMPLE,
-    timelineSource: TIMELINE_SRC,
     viewport: {width: 1440, height: 900},
   });
 });

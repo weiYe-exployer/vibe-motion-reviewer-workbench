@@ -13,15 +13,9 @@
 
 import React from 'react';
 import type {Note} from '../shared/types.ts';
-import type {Timeline} from '../shared/frame-anchor.ts';
 import {aspectBadge, formatCompositionSummary, sizeVerdict} from '../shared/composition.ts';
-import {
-  actAtFrame,
-  actLabel,
-  groupShotsByAct,
-  shotAtFrame,
-  shotLabel,
-} from '../shared/timeline-nav.ts';
+import type {SequenceNode} from '../shared/sequence-tree.ts';
+import type {ScanState} from './useSequences.ts';
 
 export type NavTab = 'compositions' | 'outline';
 
@@ -45,9 +39,14 @@ type Props = {
   folders: FolderInfo[];
   activeId: string | null;
   onSelect: (id: string) => void;
-  table: Timeline | null;
-  timelineSource: 'file' | 'none' | 'invalid' | undefined;
-  timelineErrors: string[] | undefined;
+  /** 当前合成的序列目录（已按可见祖先计算 depth，隐藏节点已压平）。 */
+  sequences: SequenceNode[];
+  /** 扫描状态：驱动空态与「正在扫描」占位。 */
+  scan: ScanState;
+  /** 当前帧的命中路径（根在前、最内层在后）。 */
+  hitPath: SequenceNode[];
+  /** 当前帧需要高亮的全部序列键（含同帧重叠的兄弟段）。 */
+  currentKeys: ReadonlySet<string>;
   frame: number;
   notes: Note[];
   onSeek: (frame: number) => void;
@@ -113,9 +112,10 @@ export const NavPanel: React.FC<Props> = ({
   folders,
   activeId,
   onSelect,
-  table,
-  timelineSource,
-  timelineErrors,
+  sequences,
+  scan,
+  hitPath,
+  currentKeys,
   frame,
   notes,
   onSeek,
@@ -150,81 +150,6 @@ export const NavPanel: React.FC<Props> = ({
     );
   }, [compositions, query]);
 
-  const currentShot = table ? shotAtFrame(table, frame) : null;
-  const currentAct = table ? actAtFrame(table, frame) : null;
-  const currentActId = currentAct?.actId ?? null;
-
-  // 当前幕变化时展开一次（之后尊重用户手动折叠）。
-  const lastActRef = React.useRef<number | null>(null);
-  React.useEffect(() => {
-    if (currentActId === null || lastActRef.current === currentActId) return;
-    lastActRef.current = currentActId;
-    setCollapsedActs((prev) => {
-      const next = new Set(prev);
-      next.delete(`act:${currentActId}`);
-      return next;
-    });
-  }, [currentActId]);
-
-  const outlineRef = React.useRef<HTMLDivElement>(null);
-  const lastManualScroll = React.useRef(0);
-  const currentShotId = currentShot?.shotId ?? null;
-  React.useEffect(() => {
-    if (!currentShotId) return;
-    if (Date.now() - lastManualScroll.current < 3000) return;
-    const el = outlineRef.current?.querySelector<HTMLElement>('[data-current="true"]');
-    el?.scrollIntoView({block: 'nearest'});
-  }, [currentShotId]);
-
-  const compositionNotes = React.useMemo(
-    () => (activeId ? notes.filter((n) => n.compositionId === activeId) : []),
-    [notes, activeId],
-  );
-
-  const shotCount = React.useCallback(
-    (shotId: string) => countNotes(compositionNotes.filter((n) => n.frameAnchor.shotId === shotId)),
-    [compositionNotes],
-  );
-
-  const unassignedNotes = React.useMemo(() => {
-    if (!activeId || !table) return [];
-    const compositionLevel = compositionNotes.filter((n) => n.frameAnchor.shotId === activeId);
-    return compositionLevel.filter(
-      (n) =>
-        !table.acts.some(
-          (act) =>
-            n.frameAnchor.absoluteFrame >= act.start &&
-            n.frameAnchor.absoluteFrame < act.start + act.durationInFrames,
-        ),
-    );
-  }, [compositionNotes, activeId, table]);
-
-  const actCount = React.useCallback(
-    (actId: number, shotIds: string[]) => {
-      const inShots = shotIds.reduce((sum, id) => sum + shotCount(id).all, 0);
-      const openInShots = shotIds.reduce((sum, id) => sum + shotCount(id).open, 0);
-      const act = table?.acts.find((a) => a.actId === actId);
-      const compositionLevel = act
-        ? compositionNotes.filter(
-            (n) =>
-              n.frameAnchor.shotId === activeId &&
-              n.frameAnchor.absoluteFrame >= act.start &&
-              n.frameAnchor.absoluteFrame < act.start + act.durationInFrames,
-          )
-        : [];
-      return {open: openInShots + countNotes(compositionLevel).open, all: inShots + compositionLevel.length};
-    },
-    [shotCount, compositionNotes, activeId, table],
-  );
-
-  const outlineQuery = searchOutline.trim().toLowerCase();
-  const summary = active ? formatCompositionSummary(active) : '';
-
-  const matchesOutline = (label: string, id: string): boolean => {
-    if (!outlineQuery) return true;
-    return label.toLowerCase().includes(outlineQuery) || id.toLowerCase().includes(outlineQuery);
-  };
-
   const renderComposition = (comp: HarvestedComposition) => {
     const verdict = sizeVerdict(comp.width, comp.height);
     const isActive = comp.id === activeId;
@@ -253,7 +178,155 @@ export const NavPanel: React.FC<Props> = ({
     );
   };
 
-  const outlineGroups = table ? groupShotsByAct(table) : [];
+  const compositionNotes = React.useMemo(
+    () => (activeId ? notes.filter((n) => n.compositionId === activeId) : []),
+    [notes, activeId],
+  );
+
+  const hitKeys = currentKeys;
+  const innermostKey = hitPath.length > 0 ? hitPath[hitPath.length - 1].key : null;
+
+  // 意见角标：只统计原生锚点（旧锚点单独计入「未归属」行）。
+  const countsByKey = React.useMemo(() => {
+    const map = new Map<string, {open: number; all: number}>();
+    for (const note of compositionNotes) {
+      const shotId = note.frameAnchor.shotId;
+      if (!shotId.startsWith('seq:')) continue;
+      const key = shotId.slice('seq:'.length);
+      const current = map.get(key) ?? {open: 0, all: 0};
+      current.all += 1;
+      if (note.status === 'open') current.open += 1;
+      map.set(key, current);
+    }
+    return map;
+  }, [compositionNotes]);
+
+  const legacyNotes = React.useMemo(
+    () =>
+      compositionNotes.filter(
+        (n) =>
+          !n.frameAnchor.shotId.startsWith('seq:') &&
+          n.frameAnchor.shotId === activeId,
+      ),
+    [compositionNotes, activeId],
+  );
+
+  const outlineQuery = searchOutline.trim().toLowerCase();
+  const summary = active ? formatCompositionSummary(active) : '';
+
+  const matchesNode = (node: SequenceNode): boolean => {
+    if (!outlineQuery) return true;
+    return (
+      node.name.toLowerCase().includes(outlineQuery) ||
+      node.key.toLowerCase().includes(outlineQuery)
+    );
+  };
+
+  /** 搜索命中时保留祖先链（与 v0.3.0 目录搜索同口径）。 */
+  const visibleKeys = React.useMemo(() => {
+    if (!outlineQuery) return null;
+    const byKey = new Map(sequences.map((n) => [n.key, n]));
+    const keep = new Set<string>();
+    for (const node of sequences) {
+      if (!matchesNode(node)) continue;
+      keep.add(node.key);
+      let parentKey = node.parentKey;
+      while (parentKey) {
+        keep.add(parentKey);
+        parentKey = byKey.get(parentKey)?.parentKey ?? null;
+      }
+    }
+    return keep;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outlineQuery, sequences]);
+
+  const [collapsedSequences, setCollapsedSequences] = React.useState<Set<string>>(new Set());
+  const hasVisibleChild = React.useMemo(() => {
+    const parents = new Set(
+      sequences.map((n) => n.parentKey).filter((k): k is string => k !== null),
+    );
+    return parents;
+  }, [sequences]);
+
+  const outlineRef = React.useRef<HTMLDivElement>(null);
+  const lastManualScroll = React.useRef(0);
+  React.useEffect(() => {
+    if (!innermostKey) return;
+    if (Date.now() - lastManualScroll.current < 3000) return;
+    const el = outlineRef.current?.querySelector<HTMLElement>(
+      '[data-current-innermost="true"]',
+    );
+    el?.scrollIntoView({block: 'nearest'});
+  }, [innermostKey]);
+
+  /** 祖先链是否全部展开（折叠只影响显示，不影响数据）。 */
+  const ancestorCollapsed = (node: SequenceNode): boolean => {
+    let parentKey = node.parentKey;
+    while (parentKey) {
+      if (collapsedSequences.has(parentKey)) return true;
+      parentKey = sequences.find((n) => n.key === parentKey)?.parentKey ?? null;
+    }
+    return false;
+  };
+
+  const renderSequence = (node: SequenceNode): React.ReactNode => {
+    if (visibleKeys && !visibleKeys.has(node.key)) return null;
+    if (ancestorCollapsed(node)) return null;
+    const hasChildren = hasVisibleChild.has(node.key);
+    const expanded = !collapsedSequences.has(node.key);
+    const counts = countsByKey.get(node.key) ?? {open: 0, all: 0};
+    const isCurrent = hitKeys.has(node.key);
+    const isInnermost = node.key === innermostKey;
+    return (
+      <li key={node.key} className="outline__item">
+        <button
+          type="button"
+          className={`outline__sequence${isCurrent ? ' outline__sequence--current' : ''}${
+            node.live ? '' : ' outline__sequence--stale'
+          }`}
+          data-testid="outline-sequence"
+          data-sequence-key={node.key}
+          data-depth={node.depth}
+          data-live={node.live ? 'true' : 'false'}
+          data-current={isCurrent ? 'true' : 'false'}
+          data-current-innermost={isInnermost ? 'true' : undefined}
+          style={{paddingLeft: 6 + node.depth * 12}}
+          title={node.hiddenAncestors.length > 0 ? `隐藏祖先：${node.hiddenAncestors.join(' / ')}` : node.key}
+          onClick={() => onSeek(node.absFrom)}
+        >
+          {hasChildren ? (
+            <span
+              className="outline__caret"
+              data-testid="outline-caret"
+              role="presentation"
+              onClick={(e) => {
+                e.stopPropagation();
+                setCollapsedSequences((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(node.key)) next.delete(node.key);
+                  else next.add(node.key);
+                  return next;
+                });
+              }}
+            >
+              {expanded ? '▾' : '▸'}
+            </span>
+          ) : (
+            <span className="outline__caret" />
+          )}
+          <span className="outline__label">{node.name}</span>
+          <span className="outline__range">
+            {node.absFrom}–{node.absFrom + node.absDuration - 1}
+          </span>
+          {counts.all > 0 && (
+            <span className="outline__count" data-testid="outline-count">
+              {counts.open}/{counts.all}
+            </span>
+          )}
+        </button>
+      </li>
+    );
+  };
 
   return (
     <aside
@@ -279,10 +352,11 @@ export const NavPanel: React.FC<Props> = ({
           role="tab"
           className={`nav__tab${tab === 'outline' ? ' nav__tab--active' : ''}`}
           data-testid="nav-tab-outline"
+          aria-label="序列 / 分镜"
           aria-selected={tab === 'outline'}
           onClick={() => onTab('outline')}
         >
-          分幕 / 分镜
+          序列 / 分镜
         </button>
       </div>
 
@@ -366,8 +440,8 @@ export const NavPanel: React.FC<Props> = ({
             type="search"
             className="nav__search"
             data-testid="nav-search"
-            aria-label="搜索幕与镜头"
-            placeholder="搜索幕与镜头"
+            aria-label="搜索序列"
+            placeholder="搜索序列"
             value={searchOutline}
             onChange={(e) => setSearchOutline(e.target.value)}
           />
@@ -378,115 +452,26 @@ export const NavPanel: React.FC<Props> = ({
               lastManualScroll.current = Date.now();
             }}
           >
-            {timelineSource === 'invalid' ? (
-              <div className="nav__empty" data-testid="outline-empty" data-reason="invalid">
-                <p>该合成时间轴无效</p>
-                {(timelineErrors ?? []).slice(0, 3).map((err, i) => (
-                  <p key={i} className="dim">
-                    {err}
-                  </p>
-                ))}
+            {scan === 'scanning' ? (
+              <div className="nav__empty" data-testid="outline-scanning">
+                正在扫描序列…
               </div>
-            ) : !table ? (
-              <div className="nav__empty" data-testid="outline-empty" data-reason="none">
-                <p>该合成无 timeline.json：只能按帧审阅</p>
-                {compositionNotes.length > 0 && (
-                  <p className="dim">合成级意见 {compositionNotes.length} 条</p>
-                )}
+            ) : scan === 'unavailable' ? (
+              <div className="nav__empty" data-testid="outline-empty" data-reason="unsupported">
+                当前 Remotion 版本不支持序列采集，已回退单轨
+              </div>
+            ) : sequences.length === 0 ? (
+              <div className="nav__empty" data-testid="outline-empty" data-reason="no-sequences">
+                <p>该合成没有 &lt;Sequence&gt;，按整片审阅</p>
               </div>
             ) : (
               <ul className="outline">
-                {outlineGroups.map((group) => {
-                  if (group.act === null) {
-                    const shots = group.shots.filter((shot) =>
-                      matchesOutline(shotLabel(shot), shot.shotId),
-                    );
-                    if (outlineQuery && shots.length === 0) return null;
-                    const expanded = !collapsedActs.has('unassigned');
-                    return (
-                      <li
-                        key="__unassigned"
-                        className="outline__group"
-                        data-testid="outline-unassigned"
-                      >
-                        <div
-                          className="outline__act outline__act--unassigned"
-                          aria-expanded={expanded}
-                          onClick={() =>
-                            setCollapsedActs((prev) => {
-                              const next = new Set(prev);
-                              if (next.has('unassigned')) next.delete('unassigned');
-                              else next.add('unassigned');
-                              return next;
-                            })
-                          }
-                        >
-                          <span className="outline__label">未分幕</span>
-                          <span className="outline__range">{rangeOf(group.shots)}</span>
-                        </div>
-                        <ul
-                          className="outline__shots"
-                          style={{display: expanded ? undefined : 'none'}}
-                        >
-                          {shots.map((shot) => renderShot(shot, null))}
-                        </ul>
-                      </li>
-                    );
-                  }
-
-                  const act = group.act;
-                  const actMatches = matchesOutline(actLabel(act), String(act.actId));
-                  const shots = actMatches
-                    ? group.shots
-                    : group.shots.filter((shot) => matchesOutline(shotLabel(shot), shot.shotId));
-                  if (outlineQuery && !actMatches && shots.length === 0) return null;
-                  const key = `act:${act.actId}`;
-                  const expanded = !collapsedActs.has(key);
-                  const counts = actCount(act.actId, group.shots.map((s) => s.shotId));
-                  return (
-                    <li key={key} className="outline__group">
-                      <div
-                        className={`outline__act${currentActId === act.actId ? ' outline__act--current' : ''}`}
-                        data-testid="outline-act"
-                        data-act-id={act.actId}
-                        data-current={currentActId === act.actId ? 'true' : 'false'}
-                        aria-expanded={expanded}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => {
-                          onSeek(act.start);
-                          setCollapsedActs((prev) => {
-                            const next = new Set(prev);
-                            if (next.has(key)) next.delete(key);
-                            else next.add(key);
-                            return next;
-                          });
-                        }}
-                      >
-                        <span className="outline__label">{actLabel(act)}</span>
-                        <span className="outline__range">
-                          {act.start}–{act.start + act.durationInFrames - 1}
-                        </span>
-                        {counts.all > 0 && (
-                          <span className="outline__count" data-testid="outline-count">
-                            {counts.open}/{counts.all}
-                          </span>
-                        )}
-                        <ul
-                          className="outline__shots"
-                          style={{display: expanded ? undefined : 'none'}}
-                        >
-                          {shots.map((shot) => renderShot(shot, act.actId))}
-                        </ul>
-                      </div>
-                    </li>
-                  );
-                })}
-                {unassignedNotes.length > 0 && (
-                  <li className="outline__group" data-testid="outline-unassigned-notes">
-                    <span className="outline__label dim">未归属合成级意见</span>
-                    <span className="outline__count" data-testid="outline-count">
-                      {countNotes(unassignedNotes).open}/{unassignedNotes.length}
+                {sequences.map(renderSequence)}
+                {legacyNotes.length > 0 && (
+                  <li className="outline__item" data-testid="outline-legacy-notes">
+                    <span className="outline__label dim">未归属意见（旧锚点/合成级）</span>
+                    <span className="outline__count">
+                      {legacyNotes.filter((n) => n.status === 'open').length}/{legacyNotes.length}
                     </span>
                   </li>
                 )}
@@ -497,49 +482,4 @@ export const NavPanel: React.FC<Props> = ({
       )}
     </aside>
   );
-
-  function renderShot(
-    shot: {shotId: string; start: number; durationInFrames: number; actId: number | null; label?: string},
-    actId: number | null,
-  ): React.ReactNode {
-    const isCurrent = currentShot?.shotId === shot.shotId;
-    const counts = shotCount(shot.shotId);
-    return (
-      <li key={shot.shotId} className="outline__item">
-        <button
-          type="button"
-          className={`outline__shot${isCurrent ? ' outline__shot--current' : ''}`}
-          data-testid="outline-shot"
-          data-shot-id={shot.shotId}
-          data-act-id={actId === null ? '' : actId}
-          data-current={isCurrent ? 'true' : 'false'}
-          onClick={(e) => {
-            e.stopPropagation();
-            onSeek(shot.start);
-          }}
-        >
-          <span className="outline__label">{shotLabel(shot)}</span>
-          <span className="outline__range">
-            {shot.start}–{shot.start + shot.durationInFrames - 1}
-          </span>
-          {counts.all > 0 && (
-            <span className="outline__count" data-testid="outline-count">
-              {counts.open}/{counts.all}
-            </span>
-          )}
-        </button>
-      </li>
-    );
-  }
 };
-
-function rangeOf(shots: Array<{start: number; durationInFrames: number}>): string {
-  if (shots.length === 0) return '—';
-  const first = shots[0];
-  const last = shots[shots.length - 1];
-  return `${first.start}–${last.start + last.durationInFrames - 1}`;
-}
-
-function countNotes(list: Note[]): {open: number; all: number} {
-  return {open: list.filter((n) => n.status === 'open').length, all: list.length};
-}

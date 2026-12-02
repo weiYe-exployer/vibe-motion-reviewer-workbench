@@ -3,10 +3,10 @@
 | 项目 | 当前记录 |
 | --- | --- |
 | 更新时间 | 2026-12-02 |
-| 版本 | 软件包 `0.3.0`（`package.json` 与 `package-lock.json` 根版本已同步），需求基线 v1 + `v0.2.0` + `v0.3.0` 增量 |
-| 开发阶段 | `v0.3.0` 已通过独立全量验收并在 `dev` 封板。 |
+| 版本 | 软件包 `0.4.0`（`package.json` 与 `package-lock.json` 根版本已同步），需求基线 v1 + `v0.2.0` + `v0.3.0` + `v0.4.0` 增量 |
+| 开发阶段 | `v0.4.0` 已通过独立全量验收并在 `dev` 封板。 |
 | 交付内容 | 本地审阅 CLI、浏览器工作台、两幕 Remotion 示例、自动化测试和项目文档。 |
-| 发布情况 | `v0.3.0` 封板记录见下。软件包设为私有，公开发行与许可证待定。 |
+| 发布情况 | `v0.4.0` 封板记录见下。软件包设为私有，公开发行与许可证待定。 |
 
 ## 需求进度
 
@@ -27,6 +27,7 @@ R1–R8 沿用[需求规格](REQUIREMENTS.md)中的编号。**已实现**表示�
 | R6-RESOLUTION | 意见两态与定义级定位 | 已实现并通过本版独立验收 | `open`=未修正 / `fixed`=已修改，日常无强制人工确认；Agent 经 `POST /api/feedback/:id/complete` 以原 ID + 必填 `expectedRevision` 提交完成回执，重复/并发后到 409；审阅者经 `POST /api/feedback/:id/reopen` 重开，保留回执与历史。定位按七态读时计算，以元素自身稳定标识与内容证据判定，祖先链不证明身份；定位失效不阻止完成、不改状态。UI 上原定义与实例收进「历史锚点」折叠详情，失效/已修改不呈现为当前定位，也不提供复制入口；唯一确认时提供「复制当前源码位置」并写入剪贴板。见[已确认决策](feedback-resolution-and-anchors.md#协调裁决以本条为准解决实现设计-15-与测试设计-9-的未定项)、[实现设计](feedback-resolution-and-anchors-design.md)、[测试设计](feedback-resolution-and-anchors-test-design.md)。 |
 | R9-ASPECT | 任意画幅支持（v0.3.0） | 已实现并通过本版独立验收 | 解除 16:9 画幅门禁，支持任意正有限整数宽高画幅（16:9/3:4/9:16/1:1/21:9 等）的渲染、点选、标注回显与意见隔离；补齐 `.main`/`.stage` 溢出防护、文本点选容差缩放校正、极小选中框 8px 可见钳制、非法尺寸前后端防线与 `RootBoundary` 防白屏兜底。见[实现设计](ui-nav-and-aspect-design.md)、[独立验收记录](release-v0.3.0-acceptance.md)。 |
 | R10-NAV | 左侧导航与分幕分镜直选（v0.3.0） | 已实现并通过本版独立验收 | 参考 Remotion Studio 左侧可折叠导航栏（合成目录树 / 分幕分镜大纲双 Tab）、顶栏面包屑与画幅徽章、播控跳幕/跳镜、底部双轨可点击时间轴（保留原拖拽轨与意见刻度）、`timeline.json` 可选 `label` 显示名与右侧「仅看当前镜头」过滤。见[实现设计](ui-nav-and-aspect-design.md)、[独立验收记录](release-v0.3.0-acceptance.md)。 |
+| R11-REMOTION-NATIVE | 复用 Remotion 原生序列与播控（v0.4.0） | 已实现并通过本版独立验收 | 保持轻量审阅壳子，平滑退役自建 `timeline.json` 主路径；经 `PlayerInternals.TimelineSequenceObserverContext` 采集 Remotion 原生序列树（受控扫描+持续合并）驱动左侧大纲、顶栏路径面包屑、多轨时间轴、组/段跳段与 `seq:` 前缀零迁移 `frameAnchor`，并接入 `@remotion/player` 原生倍速、循环、区间循环与静音控制。见[系统设计](remotion-native-timeline-design.md)、[独立验收记录](release-v0.4.0-acceptance.md)。 |
 
 ## 验收与交付记录
 
@@ -62,6 +63,13 @@ R1–R8 沿用[需求规格](REQUIREMENTS.md)中的编号。**已实现**表示�
 | 公开发布与许可证 | 待定 | 待项目维护方确认发布目标与许可。 |
 | 外部时间轴适配器 | 暂缓 | 当前使用按合成 ID 分组的时间轴文件。后续如有适配需求，按[时间轴设计决策 Q13](OPEN-QUESTIONS.md#q13-幕从何而来)评估。 |
 | 多画幅、MCP、多人协作、云端与导出 | v1 范围外 | 后续有明确需求时，在[需求规格](REQUIREMENTS.md)中单独立项。 |
+
+## v0.4.0 封板记录
+
+- 封板日期为 2026-12-02，分支为 `dev`。本版唯一提交标题为 `v0.4.0 封板复用Remotion原生序列与播控能力`。
+- 已交付 R11-SEQ-01…05 与 R11-PLAYER-01…03：彻底移除主路径对自建 `timeline.json` 的依赖（CLI `--timeline` 平滑废弃提示且退出码 0、旧 `feedback.json` 零迁移只读兼容），改由 `@remotion/player` 原生 `TimelineSequenceObserverContext` 采集多级 `<Series>` / `<Sequence>` 树驱动左侧大纲、顶栏路径面包屑、多轨时间轴、组/段跳转与 `seq:` 帧锚点，并接入原生倍速（0.5x/1x/1.5x/2x）、循环、区间锁定循环与静音控制。
+- [独立验收记录](release-v0.4.0-acceptance.md)通过全部 23 条验收清单：`npm run typecheck`、`npm run build` 退出码 0；全量 `TMPDIR="$HOME/tmp" npm test` 649 / 649 通过、0 失败、0 跳过（单测 231、集成 208、E2E 210）。
+- [红测留证](release-v0.4.0-tdd-evidence.md)记录未改动 `src/` 基线上的完整原始失败证据；实现阶段严格遵守不改 `test/` 规则，6 处测试自身笔误由独立测试角色复归修正并记录于验收报告 §3。
 
 ## v0.3.0 封板记录
 

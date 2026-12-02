@@ -14,7 +14,7 @@ const USAGE = `
                       只允许项目内 review/ 受控树或项目外目录
   --force-reset       备份旧版 feedback.json 到 ~/tmp 后清空重建
   --entry <path>      显式指定 Remotion 入口
-  --timeline <path>   时间轴 JSON（按合成 ID 分桶）；默认 <review>/timeline.json
+  --timeline <path>   已废弃：自 v0.4.0 起被忽略，工作台直接读取 Remotion 原生序列
   -h, --help          显示帮助
 `.trim();
 
@@ -87,12 +87,16 @@ async function main() {
     return;
   }
 
+  if (args.timeline !== undefined) {
+    // R11-SEQ-05：`--timeline` 保留解析但不再读盘/校验，只提示一次并忽略。
+    console.error('[vibe-review] 已废弃：--timeline 自 v0.4.0 起被忽略，工作台直接读取 Remotion 原生序列。');
+  }
+
   let project;
   try {
     project = resolveProject(args.projectDir, {
       entry: args.entry,
       reviewDir: args.reviewDir,
-      timeline: args.timeline,
     });
   } catch (e) {
     console.error(`启动失败：${e instanceof Error ? e.message : String(e)}`);

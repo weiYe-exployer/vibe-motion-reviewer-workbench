@@ -15,15 +15,8 @@ import type {JsxManifest} from '../shared/jsx-manifest.ts';
 import {resolveAnchor} from '../shared/jsx-manifest.ts';
 import {findFile, sendFile, classifyPath} from './static.ts';
 import type {MetaResponse, Note, NoteInput, CompositionInfo, FeedbackView} from '../shared/types.ts';
-import type {Timeline} from '../shared/frame-anchor.ts';
 import {isValidCompositionSize, pickDefaultComposition} from '../shared/composition.ts';
 import {acquireLock, LockBusyError, type HeldLock} from './lock.ts';
-import {
-  loadTimelineFile,
-  bindTimeline,
-  timelineFor,
-  type TimelineState,
-} from './timeline.ts';
 import {
   prepareStore,
   readNotes,
@@ -55,7 +48,6 @@ import {
   isLoopbackHostname,
   hostnameOf,
   newNoteId,
-  timelineMeta,
 } from './api.ts';
 
 export type ServerHandle = {
@@ -79,7 +71,6 @@ type State = {
   bundleDir: string;
   port: number;
   compositions: CompositionInfo[];
-  timeline: TimelineState;
   paths: FeedbackPaths;
   warnings: Array<{code: string; compositionId: string | null; message?: string}>;
   serverLock: HeldLock | null;
@@ -101,15 +92,6 @@ export async function startServer(
     project.serverLock,
   ]);
 
-  // 时间轴 V0 结构校验（致命，失败即抛错由 CLI 退出）。
-  const loaded = loadTimelineFile(project.timelineJson);
-  if (!loaded.ok) {
-    const detail = loaded.issues
-      .map((i) => `  ${i.path}：${i.message}`)
-      .join('\n');
-    throw new Error(`${loaded.message}${detail ? `\n${detail}` : ''}`);
-  }
-
   const paths: FeedbackPaths = {
     reviewDir: project.reviewDir,
     feedbackJson: project.feedbackJson,
@@ -118,7 +100,7 @@ export async function startServer(
   };
 
   const prepared = await prepareStore(paths, {
-    getTimelines: () => timelineRecord(loaded.state),
+    getCompositionFps: () => ({}),
   });
   if (prepared.legacy) {
     if (!opts.forceReset) {
@@ -166,7 +148,6 @@ export async function startServer(
       bundleDir: built.outDir,
       port: 0,
       compositions: [],
-      timeline: loaded.state,
       paths,
       warnings: [],
       serverLock,
@@ -249,13 +230,7 @@ async function handleRequest(
       sendJson(res, 405, {error: `不支持的方法：${method}（/api/health 只接受 GET）`});
       return;
     }
-    sendJson(res, 200, {
-      ok: true,
-      timeline: {
-        structural: state.timeline.structural,
-        binding: state.timeline.binding,
-      },
-    });
+    sendJson(res, 200, {ok: true});
     return;
   }
 
@@ -269,7 +244,6 @@ async function handleRequest(
       projectDir: state.project.dir,
       compositions: state.compositions,
       defaultCompositionId: pickDefaultComposition(state.compositions)?.id ?? '',
-      ...timelineMeta(state.timeline),
       warnings: mergedWarnings(state),
     };
     sendJson(res, 200, meta);
@@ -290,13 +264,10 @@ async function handleRequest(
       }
       const compositions = parsed.list;
       state.compositions = compositions;
-      state.timeline = bindTimeline(state.timeline, compositions);
-      log(
-        `已注册 ${compositions.length} 个合成；时间轴绑定：${state.timeline.binding}`,
-      );
-      // 绑定成功后立刻用有效表自愈一次：时间轴是 MD 投影的输入之一（F1）。
+      log(`已注册 ${compositions.length} 个合成`);
+      // 合成元数据是 MD 时间码的输入之一：注册后立刻自愈一次。
       await refreshProjection(state, log);
-      sendJson(res, 200, {ok: true, ...timelineMeta(state.timeline), warnings: mergedWarnings(state)});
+      sendJson(res, 200, {ok: true, warnings: mergedWarnings(state)});
       return;
     }
     sendJson(res, 405, {error: `不支持的方法：${method}`});
@@ -410,7 +381,7 @@ async function handleHandoffMarkdown(
   }
   const todo = result.notes.filter(isTodo);
   const md = renderFeedbackMd(todo, {
-    timelines: timelineRecord(state.timeline),
+    compositionFps: compositionFps(state.compositions),
     mode: 'handoff',
     // 交接文档里也不得把已知失效的原位置呈现为当前位置。
     resolveJsxAnchor: state.jsxManifest
@@ -532,7 +503,7 @@ async function handleNoteRoute(
     let updated: Note | null = null;
     const outcome = await mutateNotes(
       state.paths,
-      {getTimelines: () => timelineRecord(state.timeline), getJsxManifest: () => state.jsxManifest},
+      {getCompositionFps: () => compositionFps(state.compositions), getJsxManifest: () => state.jsxManifest},
       (notes) => {
         let result: LedgerResult;
         if (route.kind === 'handoff') {
@@ -605,7 +576,7 @@ async function handleIntentRoute(
     let updated: Note | null = null;
     const outcome = await mutateNotes(
       state.paths,
-      {getTimelines: () => timelineRecord(state.timeline), getJsxManifest: () => state.jsxManifest},
+      {getCompositionFps: () => compositionFps(state.compositions), getJsxManifest: () => state.jsxManifest},
       (notes) => {
         const result =
           route.kind === 'complete'
@@ -674,21 +645,11 @@ async function handleCreateFeedback(
     let created: Note | null = null;
     const outcome = await mutateNotes(
       state.paths,
-      {getTimelines: () => timelineRecord(state.timeline), getJsxManifest: () => state.jsxManifest},
+      {getCompositionFps: () => compositionFps(state.compositions), getJsxManifest: () => state.jsxManifest},
       (notes) => {
         const applied = applyNoteInput(parsed.value, {
           existing: notes,
           compositions: state.compositions,
-          timelines: (id) => timelineFor(state.timeline, id),
-          timelineStatus: (id) => {
-            const source = state.timeline.source[id];
-            return {
-              hasBucket: source === 'file' || source === 'invalid',
-              binding: state.timeline.binding,
-              invalid: source === 'invalid',
-              errors: state.timeline.errors[id],
-            };
-          },
           now: state.now,
           newId: newNoteId,
           jsxManifest: state.jsxManifest,
@@ -733,7 +694,7 @@ async function handleDeleteFeedback(
   try {
     const outcome = await mutateNotes(
       state.paths,
-      {getTimelines: () => timelineRecord(state.timeline), getJsxManifest: () => state.jsxManifest},
+      {getCompositionFps: () => compositionFps(state.compositions), getJsxManifest: () => state.jsxManifest},
       (notes) => {
         const result = deleteNote(notes, id);
         if (!result.ok) {
@@ -774,14 +735,6 @@ class ApiError extends Error {
   }
 }
 
-function timelineRecord(state: TimelineState): Record<string, Timeline | null> {
-  const out: Record<string, Timeline | null> = {};
-  for (const [id, source] of Object.entries(state.source)) {
-    out[id] = source === 'file' ? state.buckets[id] ?? null : null;
-  }
-  return out;
-}
-
 /**
  * 用当前 notes + 当前时间轴重渲染 MD，并同步运行时 warning（F1 / F4）。
  *
@@ -791,7 +744,7 @@ function timelineRecord(state: TimelineState): Record<string, Timeline | null> {
  */
 async function refreshProjection(state: State, log: (msg: string) => void): Promise<boolean> {
   const healed = await healMarkdown(state.paths, {
-    getTimelines: () => timelineRecord(state.timeline),
+    getCompositionFps: () => compositionFps(state.compositions),
     getJsxManifest: () => state.jsxManifest,
   });
   if (healed) {
@@ -806,11 +759,9 @@ async function refreshProjection(state: State, log: (msg: string) => void): Prom
   return healed;
 }
 
-/** `/api/meta` 的 warnings：时间轴 warnings + 运行时 warnings（去重）。 */
+/** `/api/meta` 的 warnings：运行时 warnings（去重）。 */
 function mergedWarnings(state: State): Array<{code: string; compositionId: string | null; message?: string}> {
-  const out: Array<{code: string; compositionId: string | null; message?: string}> = [
-    ...state.timeline.warnings,
-  ];
+  const out: Array<{code: string; compositionId: string | null; message?: string}> = [];
   for (const warning of state.warnings) {
     if (!out.some((w) => w.code === warning.code && w.compositionId === warning.compositionId)) {
       out.push(warning);
@@ -858,6 +809,22 @@ function parseCompositions(value: unknown): ParsedCompositions {
     });
   }
   return {ok: true, list};
+}
+
+/**
+ * MD 投影需要的合成 fps 表：合成注册顺序 → fps。
+ *
+ * 合成元数据由浏览器收割后 `PUT /api/compositions` 回传；尚未注册时返回空表，
+ * MD 的 fps 兜底链（`compositionFps` → `defaultFps` → 30）继续生效。
+ */
+function compositionFps(compositions: readonly CompositionInfo[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const composition of compositions) {
+    if (typeof composition.fps === 'number' && composition.fps > 0) {
+      out[composition.id] = composition.fps;
+    }
+  }
+  return out;
 }
 
 const DEFAULT_PORT = 4400;

@@ -42,7 +42,7 @@
 examples/review-animation/
 ├── package.json      # 仅声明 name/private/type，无依赖（复用仓库根 node_modules）
 ├── tsconfig.json     # 独立 typecheck
-├── timeline.json     # 工作台时间轴（按合成 ID 分桶）
+├── timeline.json     # v0.3.0 遗留文件：v0.4.0 起工作台不再读取（保留在磁盘）
 └── src/
     ├── index.tsx     # registerRoot + 合成 + 两幕 Sequence
     ├── Act1.tsx      # 第一幕
@@ -61,72 +61,50 @@ examples/review-animation/
 npm ci
 npm run build
 
-node bin/vibe-review.mjs examples/review-animation \
-  --no-open \
-  --timeline examples/review-animation/timeline.json
+node bin/vibe-review.mjs examples/review-animation --no-open
 ```
 
 - 意见保存在示例工程的 `review/feedback.json` 和 `review/feedback.md`。
-- `--timeline` **直接指向仓库内的 `examples/review-animation/timeline.json`**，不需要复制一份。
-- 时间轴里给每幕一个独立 shot / act：`A1`（act 1，90 帧）、`A2`（act 2，300 帧）。
+- 序列树来自源码里的两个 `<Sequence>`：`Act1-深海浮游` `[0,90)`、`Act2-机械剖面` `[90,390)`。
+- `timeline.json` 与 `--timeline` 自 v0.4.0 起退役：文件保留在磁盘但不被读取，`--timeline` 只打印一次废弃提示后忽略。
+- 要验证「序列结构变化 → 需人工复核」时，把示例复制到 `~/tmp` 再改副本源码（仓库内示例只读）：
 
-> **要改时间轴做测试时**，请复制一份到自己的目录再改，保持仓库内文件不变：
->
 > ```sh
-> mkdir -p ~/tmp/review-animation-check
-> cp examples/review-animation/timeline.json ~/tmp/review-animation-check/timeline.json
-> # 改测试用时间轴后
-> node bin/vibe-review.mjs examples/review-animation \
->   --review-dir ~/tmp/review-animation-check
+> cp -R examples/review-animation ~/tmp/review-animation-check
+> node bin/vibe-review.mjs ~/tmp/review-animation-check
 > ```
->
-> 也可以省略 `--timeline`，此时工作台读 `<review-dir>/timeline.json`
-> （把文件复制到 `--review-dir` 下即可）。
 
 打开后：
 
 | 操作 | 结果 |
 |---|---|
 | 合成下拉 | 只有一个 `ReviewDemo-16x9 · 1920×1080 · 390f` |
-| 时间轴 | 两条镜头分色带（0–90 / 90–390） |
+| 时间轴 | 两条原生序列块（`Act1-深海浮游` 0–89 / `Act2-机械剖面` 90–389） |
 | 拖到 ~45 帧 | 第一幕：深蓝、粒子、脉冲信标 |
 | 拖到 ~240 帧 | 第二幕：黑底、齿轮、指针 |
 | 按 `E` 或点「点选」 | 进入点选模式，悬停出现高亮框 |
 
 ---
 
-## 4. 时间轴契约
+## 4. 序列与锚定契约
 
-`timeline.json`：
+序列窗口由源码 `<Sequence>` 推导（`<AbsoluteFill>` 是隐式包装，锚点时被压缩掉）：
 
-```json
-{
-  "version": 1,
-  "compositions": {
-    "ReviewDemo-16x9": {
-      "version": 1,
-      "fps": 30,
-      "shots": [
-        {"shotId": "A1", "start": 0, "durationInFrames": 90, "actId": 1},
-        {"shotId": "A2", "start": 90, "durationInFrames": 300, "actId": 2}
-      ],
-      "acts": [
-        {"actId": 1, "start": 0, "durationInFrames": 90},
-        {"actId": 2, "start": 90, "durationInFrames": 300}
-      ]
-    }
-  }
-}
-```
+| 序列 | 绝对窗口 |
+|---|---|
+| `Act1-深海浮游` | `[0, 90)` |
+| `Act2-机械剖面` | `[90, 390)` |
 
-据此，锚定预期：
+据此，原生锚定预期（`shotId` 以结构键结尾，前缀为隐式 `<AbsoluteFill>` 链）：
 
 | 绝对帧 | shotId | shotRelativeFrame | actId | actRelativeFrame |
 |---|---|---|---|---|
-| 60 | `A1` | 60 | 1 | 60 |
-| 89 | `A1` | 89 | 1 | 89 |
-| 90 | `A2` | 0 | 2 | 0 |
-| 240 | `A2` | 150 | 2 | 150 |
+| 60 | `seq:…/Act1-深海浮游#0` | 60 | `null` | `null` |
+| 89 | `seq:…/Act1-深海浮游#0` | 89 | `null` | `null` |
+| 90 | `seq:…/Act2-机械剖面#0` | 0 | `null` | `null` |
+| 240 | `seq:…/Act2-机械剖面#0` | 150 | `null` | `null` |
+
+旧版 `timeline.json` 的 `A1` / `A2` 锚点仍可读，只读展示绝对帧与原镜头名，不标「需复核」。
 
 ---
 

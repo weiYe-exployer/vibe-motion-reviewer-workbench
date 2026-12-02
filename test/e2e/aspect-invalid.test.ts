@@ -13,8 +13,6 @@
 import test, {after, before} from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium, type Browser, type BrowserContext, type Page} from 'playwright';
-import fs from 'node:fs';
-import path from 'node:path';
 import {startServer, type ServerHandle} from '../../src/server/index.ts';
 import {resolveProject} from '../../src/server/project.ts';
 import {INVALID_FIXTURE, freshReviewDir, enablePicking, readNotes} from './nav-helpers.ts';
@@ -32,10 +30,6 @@ let e: InvalidE2E;
 
 before(async () => {
   const reviewDir = freshReviewDir('aspect-invalid');
-  fs.writeFileSync(
-    path.join(reviewDir, 'timeline.json'),
-    fs.readFileSync(path.join(INVALID_FIXTURE, 'timeline.json'), 'utf8'),
-  );
   const server = await startServer(resolveProject(INVALID_FIXTURE, {reviewDir}), {
     port: 0,
     onLog: () => {},

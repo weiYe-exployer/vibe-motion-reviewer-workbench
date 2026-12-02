@@ -1,4 +1,11 @@
-/** R6.5 / Q3 / Q14 / 契约 §5：枚举、状态机、输入校验、时间轴校验。 */
+/** R6.5 / Q3 / Q14 / 契约 §5：枚举、状态机、输入校验、帧锚点形状校验。
+ *
+ * v0.4.0（R11-SEQ-05）：`validateTimeline` / `validateTimelineFile` 随 `timeline.json`
+ * 退役而删除，相关用例同步退役；本文件只保留 note / anchor / fingerprint 形状校验，
+ * 并补上 §6.3 里可离线判定的两条新口径（`shotId` 长度、相对帧 ≤ 绝对帧）。
+ * 其余 §6.3 口径（帧范围、原生锚点 actId 必须为 null、旧锚点不校验镜头存在性）
+ * 由服务端写入路径覆盖，见 `test/integration/api.test.ts`。
+ */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,8 +20,6 @@ import {
   validateElementFingerprint,
   validateNoteInput,
   validateNote,
-  validateTimeline,
-  validateTimelineFile,
   isNoteStatus,
   isNoteCategory,
   isNoteSeverity,
@@ -309,160 +314,68 @@ test('Note 校验：createdAt 不可解析 → 报错', () => {
   assert.ok(r.issues.some((i) => i.path === 'createdAt'));
 });
 
-// ---------------------------------------------------------------- Timeline
 
-const TIMELINE = {
-  version: 1,
-  fps: 30,
-  acts: [{actId: 0, start: 0, durationInFrames: 492}],
-  shots: [
-    {shotId: 'S00a', start: 0, durationInFrames: 306, actId: 0},
-    {shotId: 'S00b', start: 306, durationInFrames: 66, actId: 0},
-  ],
-};
+// ---------------------------------------------------------------- §6.3 新锚点校验口径（R11-SEQ-05）
 
-test('Timeline 校验：合法表通过，桶内 version 可省略', () => {
-  assert.equal(validateTimeline(TIMELINE).ok, true);
-  const {version, ...noVersion} = TIMELINE;
-  assert.equal(validateTimeline(noVersion).ok, true);
+/** 原生序列锚点：`seq:` + 结构键（裁决 U3），`actId` 恒 null（裁决 U4）。 */
+const nativeAnchor = (overrides: Record<string, unknown> = {}) => ({
+  absoluteFrame: 30,
+  shotId: 'seq:Act1#0/Scene#0',
+  shotRelativeFrame: 10,
+  actId: null,
+  actRelativeFrame: null,
+  ...overrides,
 });
 
-test('Timeline 校验：version 存在但非 1 → 报错', () => {
-  assert.equal(validateTimeline({...TIMELINE, version: 2}).ok, false);
+test('S-V01 帧锚点形状：absoluteFrame 必须是非负整数（帧范围上限由服务端按合成校验）', () => {
+  for (const absoluteFrame of [-1, 1.5, Number.NaN]) {
+    const r = validateFrameAnchor(nativeAnchor({absoluteFrame, shotRelativeFrame: 0}));
+    assert.equal(r.ok, false, `absoluteFrame=${absoluteFrame} 应被拒绝`);
+  }
 });
 
-test('Timeline 校验：镜头重叠 → 报错（按 start 升序且不重叠）', () => {
-  const r = validateTimeline({
-    ...TIMELINE,
-    shots: [
-      {shotId: 'S00a', start: 0, durationInFrames: 400, actId: 0},
-      {shotId: 'S00b', start: 306, durationInFrames: 66, actId: 0},
-    ],
+test('S-V02 shotId 长度上限 200：200 通过，201 拒绝', () => {
+  const ok = validateFrameAnchor(nativeAnchor({shotId: `seq:${'k'.repeat(196)}`}));
+  assert.equal(ok.ok, true, '200 字符应通过');
+
+  const tooLong = validateFrameAnchor(nativeAnchor({shotId: `seq:${'k'.repeat(197)}`}));
+  assert.equal(tooLong.ok, false, '201 字符应被拒绝');
+  if (tooLong.ok) return;
+  assert.ok(tooLong.issues.some((i) => i.path === 'frameAnchor.shotId'));
+  assert.match(tooLong.issues.find((i) => i.path === 'frameAnchor.shotId')!.message, /200/);
+});
+
+test('S-V03 shotRelativeFrame 不得大于 absoluteFrame（absFrom ≥ 0 的必要条件）', () => {
+  const ok = validateFrameAnchor(nativeAnchor({absoluteFrame: 30, shotRelativeFrame: 30}));
+  assert.equal(ok.ok, true, '等于绝对帧合法（absFrom = 0）');
+
+  const bad = validateFrameAnchor(nativeAnchor({absoluteFrame: 30, shotRelativeFrame: 31}));
+  assert.equal(bad.ok, false, '大于绝对帧应被拒绝');
+  if (bad.ok) return;
+  assert.ok(bad.issues.some((i) => i.path === 'frameAnchor.shotRelativeFrame'));
+});
+
+test('S-V04 原生锚点（seq: 前缀）必须 actId 与 actRelativeFrame 均为 null', () => {
+  const badAct = validateFrameAnchor(nativeAnchor({actId: 1}));
+  assert.equal(badAct.ok, false, '原生锚点带 actId 应被拒绝');
+  if (!badAct.ok) {
+    assert.ok(badAct.issues.some((i) => i.path === 'frameAnchor.actId'));
+  }
+
+  const badRelative = validateFrameAnchor(nativeAnchor({actRelativeFrame: 10}));
+  assert.equal(badRelative.ok, false, '原生锚点带 actRelativeFrame 应被拒绝');
+});
+
+test('S-V05 旧锚点（非 seq:）保留 actId 语义，不校验镜头是否存在', () => {
+  const legacy = validateFrameAnchor({
+    absoluteFrame: 5084,
+    shotId: 'S11',
+    shotRelativeFrame: 512,
+    actId: 4,
+    actRelativeFrame: 512,
   });
-  assert.equal(r.ok, false);
-  if (r.ok) return;
-  assert.ok(r.issues.some((i) => i.path === 'shots[1].start'));
-});
-
-test('Timeline 校验：允许镜头之间有空隙', () => {
-  const r = validateTimeline({
-    ...TIMELINE,
-    shots: [
-      {shotId: 'S00a', start: 0, durationInFrames: 100, actId: 0},
-      {shotId: 'S00b', start: 200, durationInFrames: 100, actId: 0},
-    ],
-  });
-  assert.equal(r.ok, true);
-});
-
-test('Timeline 校验：重复 shotId / durationInFrames=0 / 引用不存在 actId → 各自报错', () => {
-  const dup = validateTimeline({
-    ...TIMELINE,
-    shots: [
-      {shotId: 'S00a', start: 0, durationInFrames: 10, actId: 0},
-      {shotId: 'S00a', start: 10, durationInFrames: 10, actId: 0},
-    ],
-  });
-  assert.equal(dup.ok, false);
-
-  const zero = validateTimeline({
-    ...TIMELINE,
-    shots: [{shotId: 'S00a', start: 0, durationInFrames: 0, actId: 0}],
-  });
-  assert.equal(zero.ok, false);
-
-  const badAct = validateTimeline({
-    ...TIMELINE,
-    shots: [{shotId: 'S00a', start: 0, durationInFrames: 10, actId: 9}],
-  });
-  assert.equal(badAct.ok, false);
-  if (badAct.ok) return;
-  assert.ok(badAct.issues.some((i) => i.path === 'shots[0].actId'));
-});
-
-test('Timeline 校验：不变式 7 —— shotId 不得等于 compositionId（哨兵）', () => {
-  const r = validateTimeline(
-    {...TIMELINE, shots: [{shotId: 'HowWeSee-16x9', start: 0, durationInFrames: 10, actId: null}]},
-    {compositionId: 'HowWeSee-16x9'},
-  );
-  assert.equal(r.ok, false);
-  if (r.ok) return;
-  assert.match(r.issues[0].message, /哨兵/);
-});
-
-test('Timeline 校验：给了 opts.fps 时不一致报错；给了 durationInFrames 时越界报错', () => {
-  const fpsMismatch = validateTimeline(TIMELINE, {fps: 60});
-  assert.equal(fpsMismatch.ok, false);
-
-  const overflow = validateTimeline(TIMELINE, {durationInFrames: 300});
-  assert.equal(overflow.ok, false);
-  if (overflow.ok) return;
-  assert.ok(overflow.issues.some((i) => i.message.includes('超出合成总帧数')));
-});
-
-test('Timeline 校验：acts 为空数组合法（前提是镜头 actId 均为 null）', () => {
-  assert.equal(
-    validateTimeline({
-      ...TIMELINE,
-      acts: [],
-      shots: [
-        {shotId: 'S00a', start: 0, durationInFrames: 306, actId: null},
-        {shotId: 'S00b', start: 306, durationInFrames: 66, actId: null},
-      ],
-    }).ok,
-    true,
-  );
-});
-
-// ---------------------------------------------------------------- TimelineFile
-
-test('TimelineFile 校验：多桶结构通过', () => {
-  const r = validateTimelineFile({
-    version: 1,
-    compositions: {
-      'HowWeSee-16x9': TIMELINE,
-      'Scene-S0': {fps: 30, acts: [], shots: [{shotId: 'a', start: 0, durationInFrames: 10, actId: null}]},
-    },
-  });
-  assert.equal(r.ok, true);
-  if (!r.ok) return;
-  assert.deepEqual(Object.keys(r.value.compositions).sort(), ['HowWeSee-16x9', 'Scene-S0']);
-});
-
-test('TimelineFile 校验：任一桶失败 → 整体失败，issue 带 compositionId', () => {
-  const r = validateTimelineFile({
-    version: 1,
-    compositions: {
-      good: TIMELINE,
-      bad: {...TIMELINE, fps: -1},
-    },
-  });
-  assert.equal(r.ok, false);
-  if (r.ok) return;
-  assert.ok(r.issues.some((i) => i.compositionId === 'bad'));
-});
-
-test('TimelineFile 校验：外层 version 必须为 1；compositions 必须为对象', () => {
-  assert.equal(validateTimelineFile({version: 2, compositions: {}}).ok, false);
-  assert.equal(validateTimelineFile({version: 1, compositions: []}).ok, false);
-});
-
-test('TimelineFile 校验：未知合成 → warning（unknown-composition）', () => {
-  const r = validateTimelineFile(
-    {version: 1, compositions: {ghost: TIMELINE}},
-    {compositionIds: ['HowWeSee-16x9']},
-  );
-  assert.equal(r.ok, true);
-  if (!r.ok) return;
-  assert.ok(r.warnings.some((w) => w.code === 'unknown-composition' && w.compositionId === 'ghost'));
-});
-
-test('TimelineFile 校验：已知合成一个都没覆盖 → warning（no-composition-covered）', () => {
-  const r = validateTimelineFile(
-    {version: 1, compositions: {ghost: TIMELINE}},
-    {compositionIds: ['HowWeSee-16x9']},
-  );
-  assert.equal(r.ok, true);
-  if (!r.ok) return;
-  assert.ok(r.warnings.some((w) => w.code === 'no-composition-covered'));
+  assert.equal(legacy.ok, true, '旧锚点的 actId 与相对帧仍合法');
+  if (!legacy.ok) return;
+  assert.equal(legacy.value.actId, 4);
+  assert.equal(legacy.value.actRelativeFrame, 512);
 });

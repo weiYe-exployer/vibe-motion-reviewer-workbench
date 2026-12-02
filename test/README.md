@@ -36,8 +36,11 @@ npm run test:e2e
 | 夹具 | 源（仓库内） | 用途 |
 |---|---|---|
 | `mini` | `test/fixtures/mini/` | 集成测试：1 合成 1920×1080×90f，无外部资源 |
-| `e2e` | `test/fixtures/e2e/` | E2E：3 合成，主合成含 SVG / `<text>`+`<tspan>` / `<Img>` / 100% 全屏背景 / `opacity:0` 叠层 / `data-review-id` / `<Sequence>` |
-| 示例 | `examples/review-animation/` | 两幕真实动画（第一幕 3 秒 90 帧、第二幕 10 秒 300 帧，共 390 帧）。**由 `test/e2e/example-review.test.ts` 通过真实 CLI 打开验收**（源文件只读，时间轴复制到 ~/tmp） |
+| `e2e` | `test/fixtures/e2e/` | E2E：3 合成，主合成含 SVG / `<text>`+`<tspan>` / `<Img>` / 100% 全屏背景 / `opacity:0` 叠层 / `data-review-id` / 3 个平级 `<Sequence>` |
+| `sequences` | `test/fixtures/sequences/` | v0.4.0 原生序列树：`Seq-Nested`（3 层嵌套 + `<Series>` + 隐藏 + 1 帧 + 条件渲染 + `playbackRate=2` + `trimBefore`，480 帧）与 `Seq-Plain`（零序列，90 帧） |
+| `aspect-nav` | `test/fixtures/aspect-nav/` | 任意画幅 + 目录树：6 个合法尺寸合成、两级 `<Folder>`；主合成含 `Hero`/`Pic` 两个平级 `<Sequence>`（已不再带 `timeline.json`） |
+| `aspect-invalid` | `test/fixtures/aspect-invalid/` | 非法尺寸兜底：`Broken-0x0` + `Ok-16x9`（已不再带 `timeline.json`） |
+| 示例 | `examples/review-animation/` | 两幕真实动画（第一幕 3 秒 90 帧、第二幕 10 秒 300 帧，共 390 帧）。**由 `test/e2e/example-review.test.ts` 通过真实 CLI 打开验收**（源文件只读；`timeline.json` 保留在磁盘但工作台不再读取） |
 
 **不依赖任何仓库外目录。** 每次测试运行：
 
@@ -75,10 +78,10 @@ JSX 精确标注相关的两组：
 | `cli.test.ts` | 参数、退出码、入口发现、端口（默认 4400 / 占用时回退，兼容本机并行预览）、单实例锁、review-dir 边界 |
 | `security.test.ts` | Host/Origin、路径穿越（明文/编码/反斜杠/NUL/双重编码）、源码零写入 |
 | `feedback.test.ts` | CRUD、原子写、MD 同步、并发、状态机、历史越界可关闭 |
-| `api.test.ts` | HTTP 契约、时间轴分桶绑定 |
+| `api.test.ts` | HTTP 契约、§6.3 新锚点写入口径、`timeline.json` 不读不写 |
 | `legacy.test.ts` | Q3 旧数据、`--force-reset` 备份与失败保留原件 |
 | `partial-failure.test.ts` | MD 写失败不影响 JSON、自愈、并发无半截文件 |
-| `audit-regressions.test.ts` | MD 正文篡改自愈、时间轴变化重渲染、锚值校验、同源 |
+| `audit-regressions.test.ts` | MD 正文篡改自愈、新锚点校验口径（旧锚点不查镜头、原生锚点 actId 必须 null、帧范围）、同源 |
 | `regressions.test.ts` | 非入口 import 改动生效、缓存缺首页/bundle、非法编码 4xx、浏览器打开替身 |
 | `cache-isolation.test.ts` | 不同 `--entry` 缓存隔离、同入口命中缓存、缓存不落被审项目 |
 | `fixtures-selftest.test.ts` | 夹具源在仓库内、临时目录来自 `os.homedir()`、副本独立 |
@@ -96,7 +99,10 @@ Playwright chromium（项目 devDependency，`from 'playwright'`）：
 | `render.test.ts` | 合成列表、任意画幅可选与渲染（R9-ASPECT-01）、播放、逐帧、时间轴跳帧、边界 |
 | `pick.test.ts` | 点选命中链、词间隙、80% 背景、透明层下选可见目标、组合坐标、resize 不漂移 |
 | `notes.test.ts` | 整帧/元素意见保存重载、源码位置展示、状态机、删除、帧锚定复核提示 |
-| `timeline.test.ts` | 真实鼠标/键盘输入：空白轨道点击跳帧、两端不越界、拖动释放后鼠标移动不再改帧、意见刻度可点选且不挪播放头、聚焦轨道一次 ←/→ 走一帧、快速连按不丢步不振荡、Shift 走 15 帧、输入框内方向键不跳帧 |
+| `timeline.test.ts` | 真实鼠标/键盘输入：空白轨道点击跳帧、两端不越界、拖动释放后鼠标移动不再改帧、意见刻度可点选且不挪播放头、聚焦轨道一次 ←/→ 走一帧、快速连按不丢步不振荡、Shift 走 15 帧、输入框内方向键不跳帧；序列块点击跳段、pointerdown 不触发自由拖拽、播放头跨行 |
+| `sequence-tree.test.ts` | 原生序列树：扫描遮罩与跳过、完整树（1 帧/条件渲染/Series）、隐藏压平、帧范围、显示名、点击跳转、实时高亮、搜索、面包屑、组/段跳转、零序列空态、原生锚点落盘 |
+| `player-controls.test.ts` | 倍速 0.5/1/1.5/2、全局循环、区间锁定与清除、1 帧拒绝、无命中禁用、跳到区间外 `data-stale`、静音切换 |
+| `sequence-timeline.test.ts` | 多轨 3 行、块渲染与深度收敛、位置比例、点击跳转、pointerdown 不拖拽、整栈 ≤ 46px、零序列回退单轨 |
 | `example-review.test.ts` | **真实示例项目**（`examples/review-animation`，ReviewDemo-16x9）：用 CLI 打开；1920×1080/30fps/390 帧（A1 90 + A2 300）、两幕半开边界与锚定边界 89/90、每幕随帧变化、跨幕跳转、两幕点选与源码定位、两幕意见落盘重载、时间轴副本变更后的复核提示、两幕截图 |
 | `example-act2-edges.test.ts` | **第二幕描边/齿尖点选回归**（同一示例项目，真实鼠标）：表盘外圈 `fill:none` 描边多角度可点中、齿轮外缘描边、两个不同齿的齿尖、换帧后按新角度可点中、缩小舞台（1100×760）后仍可点中；负向——表盘内部空心与两齿之间空白不误选、全屏背景不产生指纹；不回退——齿轮中心、指针（并验证帧 520 同坐标不再命中，证明指针随帧扫动） |
 | `jsx-anchor.test.ts` | **JSX 精确标注**（真实 CLI + 真实鼠标，`jsx-anchor-support.ts` 为宽容读取层）：同一帧两个齿共享同一 `<rect>` 定义（路径/起止/源码哈希相同）但实例（react-key 0 vs 5）、bbox、cssPath 可区分；路径为 `src/Act2.tsx` 项目相对；JSON 与 MD 双通道给出精确位置；重载保持；被审源码零写入；无锚点旧意见照常读（容器回退）；`~/tmp` 独立副本改 JSX 后重建 → 徽标「源码已变」+「需复核」，`feedback.json` 字节不变、原位置与实例保留；UI 徽标显示「精确 JSX」 |
@@ -107,7 +113,7 @@ Playwright chromium（项目 devDependency，`from 'playwright'`）：
 2. **`--force-reset` 只在临时副本上测。**
 3. **浏览器自动打开用 PATH 替身观测**（`regressions.test.ts` 在唯一目录放假 `open` 脚本），不依赖真实 GUI。
 4. **不硬编码缓存根**：测试通过实现导出的 `bundleCacheDir()` 取路径。
-5. **示例项目只读**：`example-review.test.ts` 通过 `--review-dir` + `--timeline` 把写入与时间轴都指向 `~/tmp` 唯一目录，`examples/review-animation/` 的源码与 `timeline.json` 一个字节都不改。
+5. **示例项目只读**：`example-review.test.ts` 通过 `--review-dir` 把写入指向 `~/tmp` 唯一目录；v0.4.0 起不再传 `--timeline`（时间轴已退役），需要改源码的用例一律先复制到 `~/tmp` 再改副本。
 6. **JSX 精确锚点与标注同生共死**：`fingerprint.jsxAnchor` 与原指纹一起写进现有 `feedback.json`，**没有 sidecar**；`feedback.md` 从 JSON 派生投影，不另存一份。客户端只提交 `definitionId` + 实例，文件/起止/源码哈希一律由服务端按构建期 manifest 补齐（`jsx-anchor-persist.test.ts` 覆盖伪造与越界）。读时用 `sourceSha256` 复核，不一致只提示「需复核」，**绝不改写已存值**。
 7. **JSX 测试的字段读取集中在 `test/e2e/jsx-anchor-support.ts`**：它同时接受 `fingerprint.jsxAnchor` 与 `data-vibe-src` 退路，字段拼写若有调整只改这一处，用例不动。
 8. **时间轴交互一律用真实输入**：跳帧用 `page.mouse.click` 点轨道、点刻度用 `locator.click`、方向键用 `page.keyboard.press`。**不派发** `dispatchEvent(new PointerEvent(...))`——合成事件会绕过命中测试与 React 事件系统，正好掩盖「刻度挡住轨道」和「拖拽态没结束」两类缺陷。`timeline.test.ts` 覆盖其中四类：空白轨道点击、拖动释放后鼠标移动、刻度点选、一次方向键一帧（含 Shift ±15）。
@@ -118,8 +124,7 @@ Playwright chromium（项目 devDependency，`from 'playwright'`）：
 用仓库自带的示例：
 
 ```sh
-node bin/vibe-review.mjs examples/review-animation \
-  --timeline examples/review-animation/timeline.json
+node bin/vibe-review.mjs examples/review-animation
 ```
 
 - 手工审阅意见保存在示例工程的 `review/`。自动化测试使用独立的临时输出目录。

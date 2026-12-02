@@ -1,4 +1,8 @@
-/** §9 HTTP 契约（集成）：端点形状、方法、错误码、时间轴暴露面。 */
+/** §9 HTTP 契约（集成）：端点形状、方法、错误码。
+ *
+ * v0.4.0（R11-SEQ-05）：时间轴分桶 / 绑定 fps 不一致 / 未知合成三例随
+ * `timeline.json` 退役而删除；新增 §6.3 的锚点写入口径用例
+ * （原生锚点、actId 混写、旧锚点、相对帧越界）。 */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,24 +15,25 @@ import {
   api,
   json,
   makeInput,
+  makeNativeAnchor,
+  freshReviewDir,
   MINI,
 } from './helpers.ts';
 
-test('HTTP-07 GET /api/health → 200，含 timeline 结构/绑定状态', async () => {
+test('HTTP-07 GET /api/health → 200，只含 {ok:true}（timeline 字段已退役，裁决 U7）', async () => {
   const s = await startTestServer('http-health');
   try {
     const r = await api(s, 'GET', '/api/health');
     assert.equal(r.status, 200);
     const body = json(r);
     assert.equal(body.ok, true);
-    assert.equal(body.timeline.structural, 'ok');
-    assert.ok(['pending', 'ok', 'partial', 'error'].includes(body.timeline.binding));
+    assert.equal('timeline' in body, false, `health 仍返回 timeline：${JSON.stringify(body)}`);
   } finally {
     s.close();
   }
 });
 
-test('HTTP-01 GET /api/meta 字段齐全（含 timelines/timelineSource/timelineErrors/warnings/timelineBinding）', async () => {
+test('HTTP-01 GET /api/meta 字段齐全，且不再含 5 个 timeline 键（裁决 U7）', async () => {
   const s = await startTestServer('http-meta');
   try {
     const meta = json(await api(s, 'GET', '/api/meta'));
@@ -36,11 +41,10 @@ test('HTTP-01 GET /api/meta 字段齐全（含 timelines/timelineSource/timeline
     assert.ok(path.isAbsolute(meta.projectDir));
     assert.ok(Array.isArray(meta.compositions));
     assert.equal(typeof meta.defaultCompositionId, 'string');
-    assert.equal(typeof meta.timelines, 'object');
-    assert.equal(typeof meta.timelineSource, 'object');
-    assert.equal(typeof meta.timelineErrors, 'object');
-    assert.ok(Array.isArray(meta.warnings));
-    assert.ok(['pending', 'ok', 'partial', 'error'].includes(meta.timelineBinding));
+    for (const key of ['timelines', 'timelineSource', 'timelineErrors', 'timelineBinding']) {
+      assert.equal(key in meta, false, `meta 仍返回 ${key}：${JSON.stringify(Object.keys(meta))}`);
+    }
+    assert.ok(Array.isArray(meta.warnings), 'warnings 保留（仅剩运行时项）');
   } finally {
     s.close();
   }
@@ -64,7 +68,7 @@ test('PUT /api/compositions 注册合成 → meta 回显，defaultCompositionId 
     assert.equal(put.status, 200);
     const body = json(put);
     assert.equal(body.ok, true);
-    assert.equal(typeof body.timelines, 'object');
+    assert.equal('timelines' in body, false, 'PUT 响应不再回显 timelines');
 
     const meta = json(await api(s, 'GET', '/api/meta'));
     assert.equal(meta.compositions.length, 1);
@@ -240,95 +244,140 @@ test('HTTP-09 请求体过大 → 413（契约要求；当前实测客户端拿�
   }
 });
 
-test('时间轴分桶：文件存在时启动 binding=pending，PUT 后变 ok，md 分组含合成 ID', async () => {
-  const timeline = {
-    version: 1,
-    compositions: {
-      'Mini-16x9': {
-        version: 1,
-        fps: 30,
-        acts: [],
-        shots: [{shotId: 'S1', start: 0, durationInFrames: 50, actId: null}],
-      },
-    },
-  };
-  const s = await startTestServer('http-timeline', {timeline});
+
+// ---------------------------------------------------------------- §6.3 新锚点写入口径（R11-SEQ-04/05）
+
+/** 注册 Mini-16x9（90 帧）后再发新建意见请求。 */
+async function registerMini(s: Awaited<ReturnType<typeof startTestServer>>): Promise<void> {
+  const put = await api(s, 'PUT', '/api/compositions', [MINI]);
+  assert.equal(put.status, 200, put.body);
+}
+
+test('S-I01 原生锚点（seq: 前缀 + actId=null）创建成功并原样落盘', async () => {
+  const s = await startTestServer('native-anchor-ok');
   try {
-    const health0 = json(await api(s, 'GET', '/api/health'));
-    assert.equal(health0.timeline.binding, 'pending', '收到合成元数据前应为 pending');
+    await registerMini(s);
+    const input = makeInput({frameAnchor: makeNativeAnchor(10, 'Act1#0/Scene#0')});
+    const r = await api(s, 'POST', '/api/feedback', input);
+    assert.equal(r.status, 200, r.body);
+    const note = json(r);
+    assert.deepEqual(note.frameAnchor, makeNativeAnchor(10, 'Act1#0/Scene#0'));
+    const onDisk = JSON.parse(fs.readFileSync(path.join(s.reviewDir, 'feedback.json'), 'utf8'));
+    assert.deepEqual(onDisk[0].frameAnchor, makeNativeAnchor(10, 'Act1#0/Scene#0'));
+  } finally {
+    s.close();
+  }
+});
 
-    const meta0 = json(await api(s, 'GET', '/api/meta'));
-    assert.equal(meta0.timelineBinding, 'pending');
-    assert.equal(meta0.timelineSource['Mini-16x9'], 'file');
-
-    const put = json(await api(s, 'PUT', '/api/compositions', [MINI]));
-    assert.equal(put.timelineBinding, 'ok');
-    assert.equal(put.timelines['Mini-16x9'].shots[0].shotId, 'S1');
-
-    const health1 = json(await api(s, 'GET', '/api/health'));
-    assert.equal(health1.timeline.binding, 'ok');
-
-    await api(
+test('S-I02 原生锚点带 actId → 400，文案点出 actId（防止新旧语义混写）', async () => {
+  const s = await startTestServer('native-anchor-actid');
+  try {
+    await registerMini(s);
+    const r = await api(
       s,
       'POST',
       '/api/feedback',
       makeInput({
-        frameAnchor: {
-          absoluteFrame: 10,
-          shotId: 'S1',
-          shotRelativeFrame: 10,
-          actId: null,
-          actRelativeFrame: null,
-        },
+        frameAnchor: {...makeNativeAnchor(10, 'Act1#0'), actId: 1, actRelativeFrame: 10},
       }),
     );
-    const md = fs.readFileSync(path.join(s.reviewDir, 'feedback.md'), 'utf8');
-    assert.match(md, /^## Mini-16x9 · S1 · 1 条$/m);
+    assert.equal(r.status, 400, `期望 400，实际 ${r.status}：${r.body}`);
+    assert.match(String(json(r).error), /actId/);
   } finally {
     s.close();
   }
 });
 
-test('时间轴绑定：桶内 fps 与合成不一致 → timelineSource=invalid + errors', async () => {
-  const timeline = {
-    version: 1,
-    compositions: {
-      'Mini-16x9': {
-        version: 1,
-        fps: 60,
-        acts: [],
-        shots: [{shotId: 'S1', start: 0, durationInFrames: 50, actId: null}],
-      },
-    },
-  };
-  const s = await startTestServer('http-timeline-fps', {timeline});
+test('S-I03 旧锚点（非 seq: 前缀）照常创建：不校验镜头是否存在', async () => {
+  const s = await startTestServer('legacy-anchor-ok');
   try {
-    const put = json(await api(s, 'PUT', '/api/compositions', [MINI]));
-    assert.equal(put.timelineSource['Mini-16x9'], 'invalid');
-    assert.ok(put.timelineErrors['Mini-16x9'].length > 0);
-    assert.ok(['partial', 'error'].includes(put.timelineBinding));
+    await registerMini(s);
+    const anchor = {
+      absoluteFrame: 10,
+      shotId: 'S11',
+      shotRelativeFrame: 10,
+      actId: 4,
+      actRelativeFrame: 10,
+    };
+    const r = await api(s, 'POST', '/api/feedback', makeInput({frameAnchor: anchor}));
+    assert.equal(r.status, 200, `旧锚点应照常创建：${r.status} ${r.body}`);
+    assert.deepEqual(json(r).frameAnchor, anchor);
   } finally {
     s.close();
   }
 });
 
-test('时间轴绑定：表里出现项目不存在的合成 → unknown-composition warning', async () => {
-  const timeline = {
-    version: 1,
-    compositions: {
-      ghost: {
-        version: 1,
-        fps: 30,
-        acts: [],
-        shots: [{shotId: 'S1', start: 0, durationInFrames: 10, actId: null}],
-      },
-    },
-  };
-  const s = await startTestServer('http-timeline-unknown', {timeline});
+test('S-I04 shotRelativeFrame > absoluteFrame → 400（absFrom ≥ 0 的必要条件）', async () => {
+  const s = await startTestServer('relative-gt-absolute');
   try {
-    const put = json(await api(s, 'PUT', '/api/compositions', [MINI]));
-    assert.ok(put.warnings.some((w: any) => w.code === 'unknown-composition' && w.compositionId === 'ghost'));
-    assert.equal(put.timelineSource['Mini-16x9'], 'none');
+    await registerMini(s);
+    const r = await api(
+      s,
+      'POST',
+      '/api/feedback',
+      makeInput({
+        frameAnchor: {...makeNativeAnchor(10, 'Act1#0'), shotRelativeFrame: 11},
+      }),
+    );
+    assert.equal(r.status, 400, `期望 400，实际 ${r.status}：${r.body}`);
+    assert.match(String(json(r).error), /相对帧/);
+  } finally {
+    s.close();
+  }
+});
+
+test('S-I05 shotId 超过 200 字符 → 400', async () => {
+  const s = await startTestServer('shotid-too-long');
+  try {
+    await registerMini(s);
+    const r = await api(
+      s,
+      'POST',
+      '/api/feedback',
+      makeInput({frameAnchor: makeNativeAnchor(10, `seq:${'k'.repeat(200)}`)}),
+    );
+    assert.equal(r.status, 400, `期望 400，实际 ${r.status}：${r.body}`);
+    assert.match(String(json(r).error), /200/);
+  } finally {
+    s.close();
+  }
+});
+
+test('S-I06 合成级哨兵锚（shotId === compositionId）仍可创建', async () => {
+  const s = await startTestServer('composition-anchor-ok');
+  try {
+    await registerMini(s);
+    const anchor = {
+      absoluteFrame: 42,
+      shotId: MINI.id,
+      shotRelativeFrame: 42,
+      actId: null,
+      actRelativeFrame: null,
+    };
+    const r = await api(s, 'POST', '/api/feedback', makeInput({frameAnchor: anchor}));
+    assert.equal(r.status, 200, r.body);
+    assert.deepEqual(json(r).frameAnchor, anchor);
+  } finally {
+    s.close();
+  }
+});
+
+test('S-I07 review 目录里的 timeline.json 不被读取：非法内容也照常启动与写入', async () => {
+  const reviewDir = freshReviewDir('ignored-timeline');
+  fs.writeFileSync(path.join(reviewDir, 'timeline.json'), '{ this is not json');
+  const s = await startTestServer('ignored-timeline', {reviewDir});
+  try {
+    const health = await api(s, 'GET', '/api/health');
+    assert.equal(health.status, 200);
+    assert.equal(json(health).ok, true);
+    await registerMini(s);
+    const r = await api(s, 'POST', '/api/feedback', makeInput());
+    assert.equal(r.status, 200, `timeline.json 非法不应影响写入：${r.status} ${r.body}`);
+    assert.equal(
+      fs.readFileSync(path.join(reviewDir, 'timeline.json'), 'utf8'),
+      '{ this is not json',
+      'timeline.json 不得被改写',
+    );
   } finally {
     s.close();
   }

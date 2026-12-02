@@ -308,6 +308,23 @@ type Note = {
 
 **v0.3.0 完成条件**：R9-ASPECT-01…04 与 R10-NAV-01…06 全部通过独立红测转绿与独立全量验收（`npm run typecheck`、`npm run build`、`TMPDIR="$HOME/tmp" npm test` 0 失败 0 跳过），不破坏 `v0.2.0` 既有台账与定义级定位契约，封板记录入档并在 `dev` 上完成唯一一次封板提交。
 
+### 8.3 复用 Remotion 原生序列与播控能力（R11-REMOTION-NATIVE，v0.4.0 已实现）
+
+保持轻量审阅壳子（元素点选、精确 JSX 锚定、台账与只读安全边界），放弃自建 `timeline.json` 主路径，直接复用 `remotion` 与 `@remotion/player` 原生运行时能力：
+
+| 编号 | 场景 | 要求 |
+| --- | --- | --- |
+| R11-SEQ-01 | 原生序列树采集 | 通过 Remotion 原生 `SequenceManager`（`SequenceRegistrationContext` / `SequenceManagerProvider` / `useSequenceManagerSequences` 或 `@remotion/player` 内置观察机制）自动采集当前合成中注册的 `<Series>` / `<Series.Sequence>` / `<Sequence>` 树（含绝对起帧、时长、父子层级、`displayName`、`showInTimeline`），任意 Remotion 工程零配置即可使用。 |
+| R11-SEQ-02 | 左侧大纲与顶栏面包屑切换为原生序列树 | 左侧「序列 / 分镜」Tab 直接展示 Remotion 原生多级序列树（含折叠/展开、帧范围、意见数量角标、关键词搜索、实时高亮、点击 `seekTo(absFrom)`）；顶栏面包屑展示当前帧命中的序列路径；播控栏「上一段 / 下一段」基于原生序列边界跳转。 |
+| R11-SEQ-03 | 底部时间轴多轨原生序列块 | 底部时间轴直接按 Remotion 原生序列树渲染可点击序列条（支持点击跳至序列起帧），同时保留既有自由拖拽轨（`.timeline__track`）、意见刻度（`.timeline__mark`）与跨轨播放头；无 `<Sequence>` 的简单合成自动回退单轨。 |
+| R11-SEQ-04 | 帧锚点与镜头过滤对接原生序列 | 新建意见时自动取当前帧命中的最内层可见 `<Sequence>` 标识与相对帧写入 `frameAnchor`（不在任何序列内时回退 `compositionId` + 绝对帧），兼容现有 `feedback.json` / `feedback.md` 契约；右侧「仅看当前镜头/序列」过滤对接原生序列。 |
+| R11-SEQ-05 | `timeline.json` 平滑退役 | 移除工作台主路径对 `timeline.json` 的使用与「无 timeline.json」提示条；CLI 传入 `--timeline` 时平滑忽略（打印废弃提示而不异常退出），历史 `feedback.json` 零迁移保持可读。 |
+| R11-PLAYER-01 | 倍速播放 | 接入 `@remotion/player` 原生 `playbackRate`，UI 提供倍速切换（`0.5x` / `1x` / `1.5x` / `2x`）。 |
+| R11-PLAYER-02 | 循环与区间循环 | 接入 `@remotion/player` 原生 `loop`、`inFrame`、`outFrame`，UI 提供全局循环开关及「锁定当前序列区间循环」开关（支持清除区间回到全片）。 |
+| R11-PLAYER-03 | 静音控制 | 接入 `@remotion/player` 原生静音控制（`muted` / `initiallyMuted` / `PlayerRef.mute/unmute`），UI 提供静音切换按钮。 |
+
+**v0.4.0 完成条件**：R11-SEQ-01…05 与 R11-PLAYER-01…03 全部通过独立红测转绿与独立全量验收（`npm run typecheck`、`npm run build`、`TMPDIR="$HOME/tmp" npm test` 0 失败 0 跳过），不破坏既有元素点选、JSX 定位与意见台账核心契约，封板记录入档并在 `dev` 上完成唯一一次封板提交。
+
 ---
 
 ## 9. HTTP 契约（必须暴露）

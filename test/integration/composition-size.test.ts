@@ -99,7 +99,7 @@ test('A-I03 合法 + 非法混合 → 整批 400，已注册状态不变（无�
 
 // ---------------------------------------------------------------- A-I04 合法画幅不误伤
 
-test('A-I04 全部合法（16:9 / 9:16 / 21:9）→ 200，时间轴元数据正常返回', async () => {
+test('A-I04 全部合法（16:9 / 9:16 / 21:9）→ 200，响应不再含 timeline 键', async () => {
   const s = await startTestServer('size-ok');
   try {
     const r = await api(s, 'PUT', '/api/compositions', [
@@ -109,8 +109,8 @@ test('A-I04 全部合法（16:9 / 9:16 / 21:9）→ 200，时间轴元数据正�
     ]);
     assert.equal(r.status, 200, `期望 200，实际 ${r.status}：${r.body}`);
     const body = json(r);
-    assert.equal(typeof body.timelines, 'object');
-    assert.equal(typeof body.timelineSource, 'object');
+    assert.equal('timelines' in body, false, 'PUT 响应不应再回显 timelines');
+    assert.equal('timelineSource' in body, false, 'PUT 响应不应再回显 timelineSource');
     const meta = json(await api(s, 'GET', '/api/meta'));
     assert.equal(meta.compositions.length, 3);
   } finally {

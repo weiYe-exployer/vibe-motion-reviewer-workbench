@@ -15,7 +15,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type {Note} from '../shared/types.ts';
-import type {Timeline} from '../shared/frame-anchor.ts';
 import type {JsxManifest} from '../shared/jsx-manifest.ts';
 import {resolveAnchor} from '../shared/jsx-manifest.ts';
 import {renderFeedbackMd} from '../shared/feedback-md.ts';
@@ -124,12 +123,12 @@ export function hashOf(text: string): string {
 
 function renderMarkdown(
   notes: readonly Note[],
-  timelines: Record<string, Timeline | null> | undefined,
+  compositionFps: Record<string, number>,
   srcHash: string,
   jsxManifest?: JsxManifest | null,
 ): string {
   return renderFeedbackMd(notes, {
-    timelines,
+    compositionFps,
     srcHash,
     resolveJsxAnchor: jsxManifest
       ? (anchor) => resolveAnchor({anchor, manifest: jsxManifest})
@@ -196,8 +195,8 @@ export function sweepStaleTemps(reviewDir: string): void {
 }
 
 export type StoreOptions = {
-  /** 时间轴桶（供 MD 分组与 fps）；可动态更新。 */
-  getTimelines: () => Record<string, Timeline | null>;
+  /** 各合成 fps（供 MD 时间码与分组兜底）；可动态更新。 */
+  getCompositionFps: () => Record<string, number>;
   /**
    * 可信 JSX manifest（供 MD 投影做读时定位判定）。缺失时 MD 只输出原位置，
    * 不把任何位置呈现为「当前定位」。
@@ -235,7 +234,7 @@ export async function mutateNotes(
 
     let healed = true;
     try {
-      const md = renderMarkdown(next, options.getTimelines(), hashOf(json), options.getJsxManifest?.() ?? null);
+      const md = renderMarkdown(next, options.getCompositionFps(), hashOf(json), options.getJsxManifest?.() ?? null);
       writeAtomic(paths.feedbackMd, md, 'md');
     } catch {
       healed = false;
@@ -269,7 +268,7 @@ export async function healMarkdown(
     if (current.kind === 'legacy') return false;
 
     const json = canonicalJson(current.notes);
-    const expected = renderMarkdown(current.notes, options.getTimelines(), hashOf(json), options.getJsxManifest?.() ?? null);
+    const expected = renderMarkdown(current.notes, options.getCompositionFps(), hashOf(json), options.getJsxManifest?.() ?? null);
 
     const existing = fs.existsSync(paths.feedbackMd)
       ? fs.readFileSync(paths.feedbackMd, 'utf8')

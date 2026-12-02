@@ -7,8 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {tempRoot, uniqueDir, prepareFixture, fixtureCopy, FIXTURES_SRC} from '../support/fixtures.ts';
 
-test('夹具源在仓库内 test/fixtures/ 下，且两套夹具齐全', () => {
-  for (const name of ['mini', 'e2e']) {
+test('夹具源在仓库内 test/fixtures/ 下，且各套夹具齐全', () => {
+  for (const name of ['mini', 'e2e', 'sequences']) {
     const dir = path.join(FIXTURES_SRC, name);
     assert.ok(fs.existsSync(dir), `缺夹具源：${dir}`);
     assert.ok(fs.existsSync(path.join(dir, 'package.json')), `${name} 缺 package.json`);
@@ -17,6 +17,13 @@ test('夹具源在仓库内 test/fixtures/ 下，且两套夹具齐全', () => {
   const png = path.join(FIXTURES_SRC, 'e2e/public/images/pic.png');
   assert.ok(fs.existsSync(png), 'e2e 夹具缺图片资源');
   assert.ok(fs.statSync(png).size > 0);
+});
+
+test('时间轴已退役：aspect-nav / aspect-invalid 不再带 timeline.json', () => {
+  for (const name of ['aspect-nav', 'aspect-invalid']) {
+    const file = path.join(FIXTURES_SRC, name, 'timeline.json');
+    assert.equal(fs.existsSync(file), false, `${name}/timeline.json 应已删除（R11-SEQ-05）`);
+  }
 });
 
 test('临时根目录由 os.homedir() 推导，位于 <home>/tmp 而不是 /tmp', () => {

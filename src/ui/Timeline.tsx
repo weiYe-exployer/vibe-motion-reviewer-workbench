@@ -1,28 +1,36 @@
 import React from 'react';
 import type {CompositionInfo, Note} from '../shared/types.ts';
-import type {Timeline as ShotTable} from '../shared/frame-anchor.ts';
-import {actLabel, shotLabel} from '../shared/timeline-nav.ts';
+import type {SequenceNode} from '../shared/sequence-tree.ts';
 
 type Props = {
   composition: CompositionInfo;
   frame: number;
-  table: ShotTable | null;
+  /** 当前合成的可见序列（隐藏与媒体已排除）。 */
+  sequences: SequenceNode[];
+  /** 按 depth 分轨的行（depth ≥ 2 已收敛到第 3 行）。 */
+  rows: Array<{depth: number; nodes: SequenceNode[]}>;
+  /** 当前帧的命中路径键集合（同帧多个命中时全部高亮）。 */
+  currentKeys: ReadonlySet<string>;
   notes: Note[];
   onSeek: (f: number) => void;
   onPickNote: (note: Note) => void;
 };
 
 /**
- * 时间轴：播放头 + 拖拽 + 镜头分色 + 意见刻度（R2 / R5）。
+ * 底部时间轴：序列多轨 + 自由拖拽轨 + 意见刻度（R11-SEQ-03）。
  *
- * R10-NAV-05 新增「分幕轨 + 分镜轨」两行可点击块，播放头纵向跨三行；
- * 既有 `.timeline__track` 仍是自由跳帧的拖拽面（5 个 E2E 的 `gotoFrame` 依赖它），
- * 既有 `.timeline__shot` 色带保持不可点。无表时两行不渲染，回退单轨。
+ * 结构（自上而下）：`timeline-sequence-row` × 最多 3 行 → `timeline-track`（自由拖拽）
+ * → 跨全部行的 `timeline__head`。零序列时不渲染任何序列行，回退单轨。
+ *
+ * 保留 v0.3.0 的既有语义：`timeline-track` 的点击/拖拽自由跳帧、方向键交给 App
+ * 全局快捷键、`.timeline__mark` 的 `stopPropagation` + 选中意见、播放头跨轨。
  */
 export const Timeline: React.FC<Props> = ({
   composition,
   frame,
-  table,
+  sequences,
+  rows,
+  currentKeys,
   notes,
   onSeek,
   onPickNote,
@@ -48,12 +56,8 @@ export const Timeline: React.FC<Props> = ({
   /**
    * 拖拽监听用 **ref** 判定，而不是 state。
    *
-   * 原实现把 window 的 pointermove/pointerup 放在 `useEffect([dragging])` 里，
-   * effect 要等 React 提交后才挂上。如果 pointerdown 与 pointerup 在同一 tick 内发生
-   * （自动化、触屏轻点、快速点击都可能），up 会被漏掉，时间轴永久停在「拖拽中」，
-   * 之后任何鼠标移动都会改写帧号。
-   *
-   * 改成：pointerdown 时同步置 ref 并**立刻**挂 window 监听，pointerup 时同步摘掉。
+   * pointerdown 时同步置 ref 并**立刻**挂 window 监听，pointerup 时同步摘掉，
+   * 避免「按下与松开在同一 tick」时漏掉 up、时间轴永久停在拖拽中。
    */
   const detachWindowListeners = React.useRef<(() => void) | null>(null);
 
@@ -103,64 +107,69 @@ export const Timeline: React.FC<Props> = ({
     width: `${total > 0 ? (duration / total) * 100 : 0}%`,
   });
 
+  // 行高按设计 §4.4 收紧，使「3 行序列轨 + 自由轨」整栈不超过 46px：
+  // 10 + 2 + 10 + 2 + 8 + 2 + 12 = 46。
+  const rowHeight = (depth: number) => (depth >= 2 ? 8 : 10);
+
   return (
     <div className="timeline">
       <div className="timeline__stack">
-        {table && (
-          <div className="timeline__actrow" data-testid="timeline-act-row">
-            {table.acts.map((act) => {
-              const style = blockPct(act.start, act.durationInFrames);
-              const wide = act.durationInFrames / Math.max(1, total) >= 0.06;
+        {rows.map((row) => (
+          <div
+            key={row.depth}
+            className="timeline__seqrow"
+            data-testid="timeline-sequence-row"
+            data-depth={row.depth}
+            style={{height: rowHeight(row.depth)}}
+          >
+            {row.nodes.map((node) => {
+              const style = blockPct(node.absFrom, node.absDuration);
+              const isCurrent = currentKeys.has(node.key);
+              const wide = node.absDuration / Math.max(1, total) >= 0.06;
+              // 完全重叠的兄弟段（例如同一 from/duration 的 Hero 与 Pic）若完全覆盖，
+              // 上层会吃掉下层点击。按「同几何兄弟」序号在行内纵向均分，保持
+              // left/width 比例不变（N-E23），又让每块都可点击（N-E22）。
+              const coincident = row.nodes.filter(
+                (other) =>
+                  other.absFrom === node.absFrom &&
+                  other.absDuration === node.absDuration,
+              );
+              const slot = coincident.findIndex((other) => other.key === node.key);
+              const slots = Math.max(1, coincident.length);
+              const height = rowHeight(row.depth);
+              const slotStyle =
+                slots > 1
+                  ? {top: (slot * height) / slots, height: height / slots}
+                  : {height};
               return (
                 <button
-                  key={act.actId}
+                  key={node.key}
                   type="button"
-                  className="timeline__actblock"
-                  data-testid="timeline-act"
-                  data-act-id={act.actId}
-                  style={style}
-                  title={`${actLabel(act)} · ${act.start}–${act.start + act.durationInFrames - 1}`}
+                  className={`timeline__seqblock timeline__seqblock--${node.depth % 4}${
+                    isCurrent ? ' timeline__seqblock--current' : ''
+                  }`}
+                  data-testid="timeline-sequence"
+                  data-sequence-key={node.key}
+                  data-depth={node.depth}
+                  data-current={isCurrent ? 'true' : 'false'}
+                  style={{...style, ...slotStyle}}
+                  title={`${node.name} · ${node.absFrom}–${node.absFrom + node.absDuration - 1}`}
                   onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => onSeek(act.start)}
+                  onClick={() => onSeek(node.absFrom)}
                 >
-                  {wide ? actLabel(act) : ''}
+                  {wide ? node.name : ''}
                 </button>
               );
             })}
           </div>
-        )}
-
-        {table && (
-          <div className="timeline__shotrow" data-testid="timeline-shot-row">
-            {table.shots.map((shot, index) => {
-              const style = blockPct(shot.start, shot.durationInFrames);
-              const wide = shot.durationInFrames / Math.max(1, total) >= 0.06;
-              return (
-                <button
-                  key={shot.shotId}
-                  type="button"
-                  className={`timeline__shotblock timeline__shotblock--${index % 4}`}
-                  data-testid="timeline-shot-block"
-                  data-shot-id={shot.shotId}
-                  data-act-id={shot.actId === null ? '' : shot.actId}
-                  style={style}
-                  title={`${shotLabel(shot)} · ${shot.durationInFrames}f`}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => onSeek(shot.start)}
-                >
-                  {wide ? shotLabel(shot) : ''}
-                </button>
-              );
-            })}
-          </div>
-        )}
+        ))}
 
         <div
           className="timeline__track"
           ref={trackRef}
           data-testid="timeline-track"
           onPointerDown={(e) => {
-            // 刻度自己的 pointerdown 已 stopPropagation，不会走到这里。
+            // 序列块与刻度自己的 pointerdown 已 stopPropagation，不会走到这里。
             if (e.button !== 0) return;
             e.preventDefault();
             startDrag(e.clientX);
@@ -179,23 +188,6 @@ export const Timeline: React.FC<Props> = ({
             }
           }}
         >
-          {table && (
-            <div className="timeline__shots">
-              {table.shots.map((shot, index) => {
-                const left = (shot.start / total) * 100;
-                const width = (shot.durationInFrames / total) * 100;
-                return (
-                  <div
-                    key={shot.shotId}
-                    className={`timeline__shot timeline__shot--${index % 4}`}
-                    style={{left: `${left}%`, width: `${width}%`}}
-                    title={`${shot.shotId} · ${shot.durationInFrames}f`}
-                  />
-                );
-              })}
-            </div>
-          )}
-
           <div className="timeline__fill" style={{width: `${pct}%`}} />
 
           {visibleNotes.map((note) => {
@@ -231,3 +223,8 @@ export const Timeline: React.FC<Props> = ({
     </div>
   );
 };
+
+/** 供 App 判断是否需要渲染序列行（零序列时回退单轨）。 */
+export function hasSequenceRows(sequences: readonly SequenceNode[]): boolean {
+  return sequences.length > 0;
+}

@@ -99,6 +99,9 @@ test('R1-CLI-09 --help → 退出码 0，列出全部参数', async () => {
   for (const flag of ['--port', '--force', '--no-open', '--review-dir', '--force-reset', '--entry', '--timeline']) {
     assert.ok(r.stdout.includes(flag), `用法缺少 ${flag}`);
   }
+  // R11-SEQ-05：--timeline 保留解析，但必须标注废弃。
+  const timelineLine = r.stdout.split('\n').find((l) => l.includes('--timeline')) ?? '';
+  assert.match(timelineLine, /废弃/, `--timeline 用法行未标注废弃：${timelineLine}`);
 });
 
 test('R1-CLI-11 无参数 → 退出码 1 并打印用法', async () => {
@@ -267,9 +270,10 @@ async function assertServiceUsable(port: number, label: string): Promise<void> {
   const meta = await getJson(port, '/api/meta');
   assert.equal(meta.status, 200, `${label}：/api/meta 应 200`);
   assert.equal(typeof meta.body?.projectName, 'string', `${label}：/api/meta 应返回 projectName`);
-  assert.ok(
-    ['pending', 'ok', 'partial', 'error'].includes(meta.body?.timelineBinding),
-    `${label}：/api/meta 应返回合法 timelineBinding，实际 ${meta.body?.timelineBinding}`,
+  assert.equal(
+    'timelineBinding' in (meta.body ?? {}),
+    false,
+    `${label}：/api/meta 不应再返回 timelineBinding（裁决 U7）`,
   );
 }
 
@@ -297,7 +301,15 @@ test('R1 未指定端口：默认 4400，被占用时回退且服务可用（兼
   }
 
   const reviewA = freshReviewDir('cli-default-a');
-  const a = await startServer(resolveProject(FIXTURE, {reviewDir: reviewA}), {onLog: () => {}});
+  let a: Awaited<ReturnType<typeof startServer>> | null = null;
+  let aClosed = false;
+  const closeA = () => {
+    if (a && !aClosed) {
+      aClosed = true;
+      a.close();
+    }
+  };
+  a = await startServer(resolveProject(FIXTURE, {reviewDir: reviewA}), {onLog: () => {}});
   let held: http.Server | null = null;
   try {
     assert.ok(a.port > 0, `未指定端口应绑定一个有效端口，实际 ${a.port}`);
@@ -308,7 +320,9 @@ test('R1 未指定端口：默认 4400，被占用时回退且服务可用（兼
       assert.equal(a.port, 4400, '4400 可用时默认应使用 4400');
       await assertServiceUsable(a.port, '默认 4400 实例');
 
-      // 自建第二实例：先由测试自己占住 4400，再启动 → 必须回退。
+      // 自建第二实例：先释放第一实例（它正占着 4400），再由测试自己占住 4400，
+      // 然后启动 → 必须回退。若不先释放，`tryHold4400` 会被自己刚启动的实例挡住。
+      closeA();
       held = await tryHold4400();
       assert.ok(held, '4400 本应空闲，测试自建阻塞失败');
 
@@ -334,7 +348,7 @@ test('R1 未指定端口：默认 4400，被占用时回退且服务可用（兼
       await assertServiceUsable(a.port, '回退实例');
     }
   } finally {
-    a.close();
+    closeA();
     if (held) await closeServer(held);
   }
 });
@@ -434,11 +448,40 @@ test('R1 --entry 指定的入口不存在 → 退出码 1', async () => {
   assert.match(r.stderr, /--entry/);
 });
 
-test('R1 --timeline 结构非法 → 退出码 1', async () => {
-  const review = freshReviewDir('cli-timeline-bad');
-  const bad = path.join(review, 'bad-timeline.json');
-  fs.writeFileSync(bad, '{ not json');
-  const r = await runCli([FIXTURE, '--no-open', '--review-dir', review, '--timeline', bad]);
-  assert.equal(r.code, 1);
-  assert.match(r.stderr, /时间轴/);
+test('R1 --timeline 任意值（含不存在路径）→ 服务正常启动、stderr 一次性废弃提示、不读文件', async () => {
+  const review = freshReviewDir('cli-timeline-ignored');
+  // 路径刻意不存在：若仍读盘/校验，必然失败。
+  const missing = path.join(review, 'no-such-timeline.json');
+  const cli = await startCli([
+    FIXTURE,
+    '--no-open',
+    '--port',
+    '0',
+    '--review-dir',
+    review,
+    '--timeline',
+    missing,
+  ]);
+  try {
+    const port = Number(new URL(cli.url).port);
+    const health = await getJson(port, '/api/health');
+    assert.equal(health.status, 200, '--timeline 指向不存在路径时服务仍须可用');
+    assert.equal(health.body?.ok, true);
+
+    const meta = await getJson(port, '/api/meta');
+    assert.equal(meta.status, 200);
+
+    // 废弃提示只出现一次，且在 stderr。
+    const stderr = cli.stderr();
+    const hits = stderr.split('\n').filter((l) => l.includes('--timeline') || l.includes('废弃'));
+    assert.ok(hits.length >= 1, `stderr 未打印 --timeline 废弃提示：${JSON.stringify(stderr)}`);
+    assert.equal(
+      stderr.split('\n').filter((l) => l.includes('自 v0.4.0 起被忽略')).length,
+      1,
+      `废弃提示应恰好出现一次：${JSON.stringify(stderr)}`,
+    );
+    assert.doesNotMatch(cli.stdout(), /废弃/, '废弃提示不应写 stdout');
+  } finally {
+    await stopCli(cli.child);
+  }
 });

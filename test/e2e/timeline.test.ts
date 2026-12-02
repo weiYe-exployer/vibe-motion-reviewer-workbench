@@ -1,5 +1,8 @@
 /** 时间轴交互回归（真实鼠标/键盘输入，不派发合成事件）。
  *
+ * v0.4.0（R11-SEQ-03）增补序列块交互：点块跳段、pointerdown 不触发自由拖拽、
+ * 多轨播放头跨行。既有自由轨/刻度/键盘语义保持不变（保护性断言）。
+ *
  * 覆盖四类此前被掩盖的问题：
  *  1. 空白轨道点击 → 跳到对应帧（真实 `page.mouse.click`）
  *  2. 拖动释放后，鼠标普通移动不得继续改写帧号（拖拽态必须结束）
@@ -258,4 +261,73 @@ test('时间轴：焦点在文本输入框时，方向键不移动帧（避免�
   await e.page.keyboard.press('ArrowRight');
   await e.page.waitForTimeout(150);
   assert.equal(await currentFrame(e), base, '输入框内的方向键不应移动播放头');
+});
+
+// ---------------------------------------------------------------- 5. 序列块（R11-SEQ-03）
+
+/** 底部第一个序列块（夹具 `e2e` 的 Rich 合成有 Hero/Ghost/Pic 三个平级序列）。 */
+function firstSequenceBlock() {
+  return e.page.locator('[data-testid=timeline-sequence]').first();
+}
+
+test('时间轴：序列块存在且可点击跳段（真实鼠标）', async () => {
+  const block = firstSequenceBlock();
+  try {
+    await block.waitFor({state: 'visible', timeout: 5000});
+  } catch {
+    throw new Error('未找到 [data-testid=timeline-sequence]：序列多轨尚未实现（R11-SEQ-03）');
+  }
+  const key = await block.getAttribute('data-sequence-key');
+  assert.ok(key && key.length > 0, '序列块缺 data-sequence-key');
+
+  // 先跳到序列外/中段，再点块，帧应回到块起点。
+  await clickRatio(0.8);
+  await block.click();
+  await e.page.waitForTimeout(400);
+  const frame = await currentFrame(e);
+  const absFrom = Number(
+    (await block.evaluate((n) => n.getAttribute('style')))?.match(/left:\s*([\d.]+)%/)?.[1] ?? NaN,
+  );
+  assert.ok(Number.isFinite(absFrom), '序列块缺 left 百分比');
+  assert.ok(
+    Math.abs(frame - Math.round((absFrom / 100) * (TOTAL - 1))) <= 2,
+    `点序列块应跳到块起点附近，实际帧 ${frame}（left=${absFrom}%）`,
+  );
+});
+
+test('时间轴：序列块 pointerdown 不触发自由拖拽（按下不动）', async () => {
+  const block = firstSequenceBlock();
+  await block.waitFor({state: 'visible', timeout: 5000});
+  await clickRatio(0.5);
+  const before = await currentFrame(e);
+
+  const box = await block.boundingBox();
+  assert.ok(box, '序列块不可见');
+  await e.page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await e.page.mouse.down();
+  await e.page.waitForTimeout(120);
+  const during = await currentFrame(e);
+  await e.page.mouse.up();
+  await e.page.waitForTimeout(200);
+
+  // 按下序列块允许「跳块起点」，但不得被自由拖拽轨改成按下位置的帧。
+  const dragFrame = Math.round(0.5 * (TOTAL - 1));
+  const blockStart = Math.round(
+    (Number((await block.getAttribute('style'))?.match(/left:\s*([\d.]+)%/)?.[1] ?? 0) / 100) *
+      (TOTAL - 1),
+  );
+  assert.ok(
+    during === before || Math.abs(during - blockStart) <= 2,
+    `按下序列块把帧改到了 ${during}（原帧 ${before}，块起点 ${blockStart}，拖拽位置约 ${dragFrame}）`,
+  );
+});
+
+test('时间轴：播放头跨全部序列行', async () => {
+  const head = await e.page.locator('.timeline__head').boundingBox();
+  const stack = await e.page.locator('.timeline__stack').boundingBox();
+  assert.ok(head && stack, '播放头或 stack 不可见');
+  assert.ok(
+    head!.height >= stack!.height - 2,
+    `播放头高 ${head!.height} 未覆盖 stack 高 ${stack!.height}`,
+  );
 });

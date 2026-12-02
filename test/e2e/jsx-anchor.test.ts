@@ -32,7 +32,6 @@ import {readAnchor, findToothRectStart, hasPreciseAnchor} from './jsx-anchor-sup
 
 const REPO = path.resolve(import.meta.dirname, '../..');
 const EXAMPLE = path.join(REPO, 'examples/review-animation');
-const TIMELINE_SRC = path.join(EXAMPLE, 'timeline.json');
 const COMP = 'ReviewDemo-16x9';
 /** 示例总帧数（A1 90 + A2 300），第二幕为 [90, 390)。 */
 const TOTAL = 390;
@@ -141,7 +140,6 @@ before(async () => {
   srcBefore = hashTree(path.join(EXAMPLE, 'src'));
   e = await openE2EProject({
     projectDir: EXAMPLE,
-    timelineSource: TIMELINE_SRC,
     viewport: {width: 1440, height: 900},
   });
 });
@@ -332,7 +330,6 @@ test('JSX-A5：既有容器回退——没有 jsxAnchor 的意见可正常读取
   const fallback = await openE2EProject({
     projectDir: EXAMPLE,
     reviewDir,
-    timelineSource: TIMELINE_SRC,
     viewport: {width: 1280, height: 800},
   });
   try {
@@ -369,7 +366,6 @@ test('JSX-A6：~/tmp 独立副本改 JSX 后重建 → 提示需复核，原位�
 
   const session = await openE2EProject({
     projectDir: copy,
-    timelineSource: path.join(copy, 'timeline.json'),
     viewport: {width: 1440, height: 900},
   });
   try {
@@ -400,8 +396,7 @@ test('JSX-A6：~/tmp 独立副本改 JSX 后重建 → 提示需复核，原位�
     const rebuilt = await openE2EProject({
       projectDir: copy,
       reviewDir: session.reviewDir,
-      timelineSource: path.join(copy, 'timeline.json'),
-      viewport: {width: 1440, height: 900},
+        viewport: {width: 1440, height: 900},
     });
     try {
       await rebuilt.page.waitForSelector('[data-testid=note-item]', {timeout: 30000});

@@ -48,15 +48,9 @@ export type TestServer = {
 
 export async function startTestServer(
   name: string,
-  opts: {timeline?: unknown; reviewDir?: string; compositions?: unknown} = {},
+  opts: {reviewDir?: string; compositions?: unknown} = {},
 ): Promise<TestServer> {
   const reviewDir = opts.reviewDir ?? freshReviewDir(name);
-  if (opts.timeline !== undefined) {
-    fs.writeFileSync(
-      path.join(reviewDir, 'timeline.json'),
-      typeof opts.timeline === 'string' ? opts.timeline : JSON.stringify(opts.timeline),
-    );
-  }
   const project = resolveProject(FIXTURE, {reviewDir});
   const handle = await startServer(project, {port: 0, onLog: () => {}});
   return {
@@ -125,6 +119,21 @@ export function api(
 
 export function json<T = any>(result: RawResult): T {
   return JSON.parse(result.body) as T;
+}
+
+/** 原生序列锚点（`seq:` + 结构键，`actId` 恒 null；裁决 U3/U4）。 */
+export function makeNativeAnchor(
+  absoluteFrame: number,
+  key: string,
+  absFrom = 0,
+): Record<string, unknown> {
+  return {
+    absoluteFrame,
+    shotId: `seq:${key}`,
+    shotRelativeFrame: absoluteFrame - absFrom,
+    actId: null,
+    actRelativeFrame: null,
+  };
 }
 
 export function makeInput(overrides: Record<string, unknown> = {}): Record<string, unknown> {

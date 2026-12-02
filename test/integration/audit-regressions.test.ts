@@ -1,5 +1,8 @@
-/** 审计复现目标（总指挥 2026-11-30）：MD 正文篡改自愈、时间轴变化触发投影更新、
- *  显式表绑定前/绑定后新锚定校验、同源需匹配当前 Host/Origin。
+/** 审计复现目标（总指挥 2026-11-30）：MD 正文篡改自愈、新锚点校验口径、
+ *  同源需匹配当前 Host/Origin。
+ *
+ * v0.4.0（R11-SEQ-05）：AUDIT-B「时间轴变化触发投影更新」随 `timeline.json` 退役删除；
+ * C 段按 §6.3 重写为「旧锚点不校验镜头、原生锚点 actId 必须为 null、帧范围仍校验」。
  *
  * 这些用例按「应有行为」写；当前实现未满足的会在报告中如实记为失败，等开发修复后复测。
  */
@@ -8,10 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import http from 'node:http';
-import {startServer} from '../../src/server/index.ts';
-import {resolveProject} from '../../src/server/project.ts';
-import {startTestServer, api, raw, json, makeInput, freshReviewDir, MINI, FIXTURE} from './helpers.ts';
+import {startTestServer, api, raw, json, makeInput, MINI} from './helpers.ts';
 
 function mdPathOf(reviewDir: string): string {
   return path.join(reviewDir, 'feedback.md');
@@ -40,182 +40,10 @@ test('AUDIT-A MD 仅正文被改、原 hash 首行保留时，GET 应恢复为 J
   }
 });
 
-// ---------------------------------------------------------------- B. 时间轴变化应触发投影更新
+// ---------------------------------------------------------------- C. 新锚点校验口径（§6.3）
 
-test('AUDIT-B JSON 不变、时间轴表变化（重启后）应重渲染 feedback.md', async () => {
-  const reviewDir = freshReviewDir('audit-timeline-change');
-  const tl1 = {
-    version: 1,
-    compositions: {
-      'Mini-16x9': {
-        version: 1,
-        fps: 30,
-        acts: [],
-        shots: [{shotId: 'S1', start: 0, durationInFrames: 50, actId: null}],
-      },
-    },
-  };
-  fs.writeFileSync(path.join(reviewDir, 'timeline.json'), JSON.stringify(tl1));
-
-  const first = await startServer(resolveProject(FIXTURE, {reviewDir}), {port: 0, onLog: () => {}});
-  try {
-    const origin = `http://127.0.0.1:${first.port}`;
-    await raw(first.port, {
-      method: 'PUT',
-      path: '/api/compositions',
-      headers: {'content-type': 'application/json', origin},
-      body: JSON.stringify([MINI]),
-    });
-    await raw(first.port, {
-      method: 'POST',
-      path: '/api/feedback',
-      headers: {'content-type': 'application/json', origin},
-      body: JSON.stringify(
-        makeInput({
-          frameAnchor: {
-            absoluteFrame: 10,
-            shotId: 'S1',
-            shotRelativeFrame: 10,
-            actId: null,
-            actRelativeFrame: null,
-          },
-        }),
-      ),
-    });
-  } finally {
-    first.close();
-  }
-
-  const before = fs.readFileSync(mdPathOf(reviewDir), 'utf8');
-  assert.match(before, /^## Mini-16x9 · S1 · 1 条$/m, '前置条件：首轮 md 分组应为 S1');
-
-  // 时间轴改：镜头改名 + 幕表变化（JSON 意见不变）
-  const tl2 = {
-    version: 1,
-    compositions: {
-      'Mini-16x9': {
-        version: 1,
-        fps: 30,
-        acts: [],
-        shots: [{shotId: 'S1-RENAMED', start: 0, durationInFrames: 50, actId: null}],
-      },
-    },
-  };
-  fs.writeFileSync(path.join(reviewDir, 'timeline.json'), JSON.stringify(tl2));
-
-  const second = await startServer(resolveProject(FIXTURE, {reviewDir}), {port: 0, onLog: () => {}});
-  try {
-    // 触发读路径自愈
-    await raw(second.port, {path: '/api/feedback'});
-  } finally {
-    second.close();
-  }
-
-  const after = fs.readFileSync(mdPathOf(reviewDir), 'utf8');
-  assert.notEqual(after, before, '时间轴变化后 md 未重渲染（当前自愈只看 JSON hash）');
-  assert.match(
-    after,
-    /^## Mini-16x9 · S1-RENAMED · 1 条$/m,
-    'md 分组未按新时间轴重算',
-  );
-});
-
-// ---------------------------------------------------------------- C. 显式表的新锚定校验
-
-function timelineWithShot() {
-  return {
-    version: 1,
-    compositions: {
-      'Mini-16x9': {
-        version: 1,
-        fps: 30,
-        acts: [],
-        shots: [{shotId: 'S1', start: 0, durationInFrames: 50, actId: null}],
-      },
-    },
-  };
-}
-
-test('AUDIT-C1 有显式表但绑定未就绪（pending）时，不得静默接受新锚定', async () => {
-  const s = await startTestServer('audit-pending-anchor', {timeline: timelineWithShot()});
-  try {
-    const health = json(await api(s, 'GET', '/api/health'));
-    assert.equal(health.timeline.binding, 'pending', '前置条件：未 PUT 前应为 pending');
-
-    const r = await api(
-      s,
-      'POST',
-      '/api/feedback',
-      makeInput({
-        frameAnchor: {
-          absoluteFrame: 10,
-          shotId: 'S1',
-          shotRelativeFrame: 999, // 与表不一致
-          actId: null,
-          actRelativeFrame: null,
-        },
-      }),
-    );
-    assert.notEqual(
-      r.status,
-      200,
-      `绑定未就绪时不应静默接受新锚定；实际 ${r.status} ${r.body.slice(0, 120)}`,
-    );
-  } finally {
-    s.close();
-  }
-});
-
-test('AUDIT-C2 已绑定的锚值必须与当前表一致（shotRelativeFrame 不符 → 拒绝）', async () => {
-  const s = await startTestServer('audit-bound-relative', {timeline: timelineWithShot()});
-  try {
-    await api(s, 'PUT', '/api/compositions', [MINI]);
-    const r = await api(
-      s,
-      'POST',
-      '/api/feedback',
-      makeInput({
-        frameAnchor: {
-          absoluteFrame: 10,
-          shotId: 'S1',
-          shotRelativeFrame: 999,
-          actId: null,
-          actRelativeFrame: null,
-        },
-      }),
-    );
-    assert.notEqual(r.status, 200, `锚值与表不一致应拒绝；实际 ${r.status} ${r.body.slice(0, 120)}`);
-  } finally {
-    s.close();
-  }
-});
-
-test('AUDIT-C3 已绑定的锚值：绝对帧落在该镜头区间外 → 拒绝', async () => {
-  const s = await startTestServer('audit-bound-outside', {timeline: timelineWithShot()});
-  try {
-    await api(s, 'PUT', '/api/compositions', [MINI]);
-    const r = await api(
-      s,
-      'POST',
-      '/api/feedback',
-      makeInput({
-        frameAnchor: {
-          absoluteFrame: 70, // S1 = [0,50)
-          shotId: 'S1',
-          shotRelativeFrame: 20,
-          actId: null,
-          actRelativeFrame: null,
-        },
-      }),
-    );
-    assert.notEqual(r.status, 200, `绝对帧越出镜头应拒绝；实际 ${r.status} ${r.body.slice(0, 120)}`);
-  } finally {
-    s.close();
-  }
-});
-
-test('AUDIT-C4 已绑定的锚值合法时仍应接受（防过严）', async () => {
-  const s = await startTestServer('audit-bound-ok', {timeline: timelineWithShot()});
+test('AUDIT-C1 旧锚点：镜头名不在任何表里也照常创建（时间轴已退役）', async () => {
+  const s = await startTestServer('audit-legacy-anchor');
   try {
     await api(s, 'PUT', '/api/compositions', [MINI]);
     const r = await api(
@@ -232,7 +60,98 @@ test('AUDIT-C4 已绑定的锚值合法时仍应接受（防过严）', async ()
         },
       }),
     );
-    assert.equal(r.status, 200, `合法锚定应接受；实际 ${r.status} ${r.body.slice(0, 120)}`);
+    assert.equal(r.status, 200, `旧锚点不得因「镜头不在表里」被拒：${r.status} ${r.body}`);
+  } finally {
+    s.close();
+  }
+});
+
+test('AUDIT-C2 原生锚点：actId 非 null → 400（新旧语义混写）', async () => {
+  const s = await startTestServer('audit-native-actid');
+  try {
+    await api(s, 'PUT', '/api/compositions', [MINI]);
+    const r = await api(
+      s,
+      'POST',
+      '/api/feedback',
+      makeInput({
+        frameAnchor: {
+          absoluteFrame: 10,
+          shotId: 'seq:Act1#0',
+          shotRelativeFrame: 10,
+          actId: 1,
+          actRelativeFrame: 10,
+        },
+      }),
+    );
+    assert.equal(r.status, 400, `实际 ${r.status} ${r.body.slice(0, 160)}`);
+    assert.match(String(json(r).error), /actId/);
+  } finally {
+    s.close();
+  }
+});
+
+test('AUDIT-C3 原生锚点：actRelativeFrame 非 null → 400', async () => {
+  const s = await startTestServer('audit-native-actrel');
+  try {
+    await api(s, 'PUT', '/api/compositions', [MINI]);
+    const r = await api(
+      s,
+      'POST',
+      '/api/feedback',
+      makeInput({
+        frameAnchor: {
+          absoluteFrame: 10,
+          shotId: 'seq:Act1#0',
+          shotRelativeFrame: 10,
+          actId: null,
+          actRelativeFrame: 10,
+        },
+      }),
+    );
+    assert.equal(r.status, 400, `实际 ${r.status} ${r.body.slice(0, 160)}`);
+    assert.match(String(json(r).error), /actRelativeFrame/);
+  } finally {
+    s.close();
+  }
+});
+
+test('AUDIT-C4 帧范围仍校验：absoluteFrame ≥ durationInFrames → 400', async () => {
+  const s = await startTestServer('audit-frame-range');
+  try {
+    await api(s, 'PUT', '/api/compositions', [MINI]);
+    const r = await api(
+      s,
+      'POST',
+      '/api/feedback',
+      makeInput({frameAnchor: {absoluteFrame: MINI.durationInFrames, shotId: MINI.id, shotRelativeFrame: 0, actId: null, actRelativeFrame: null}}),
+    );
+    assert.equal(r.status, 400, `实际 ${r.status} ${r.body.slice(0, 160)}`);
+    assert.match(String(json(r).error), /越界/);
+  } finally {
+    s.close();
+  }
+});
+
+test('AUDIT-C5 合法原生锚点被接受（防过严）', async () => {
+  const s = await startTestServer('audit-native-ok');
+  try {
+    await api(s, 'PUT', '/api/compositions', [MINI]);
+    const r = await api(
+      s,
+      'POST',
+      '/api/feedback',
+      makeInput({
+        frameAnchor: {
+          absoluteFrame: 10,
+          shotId: 'seq:Act1#0',
+          shotRelativeFrame: 10,
+          actId: null,
+          actRelativeFrame: null,
+        },
+      }),
+    );
+    assert.equal(r.status, 200, `合法原生锚点应接受：${r.status} ${r.body.slice(0, 160)}`);
   } finally {
     s.close();
   }

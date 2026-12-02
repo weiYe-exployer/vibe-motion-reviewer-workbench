@@ -71,6 +71,8 @@ export async function openE2E(
     viewport: opts.viewport ?? {width: 1440, height: 900},
   });
   const page = await context.newPage();
+  // 红测基线：缺失的 data-testid 应在 5s 内给出可读失败，而不是 30s 空转。
+  page.setDefaultTimeout(5000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(`pageerror: ${String(e).slice(0, 300)}`));
   page.on('console', (m) => {
@@ -132,15 +134,10 @@ export type CliE2E = E2E & {stopCli: () => Promise<void>};
 export async function openE2EProject(opts: {
   projectDir: string;
   reviewDir?: string;
-  /** 复制进 `<reviewDir>/timeline.json` 的时间轴文件（不修改源）。 */
-  timelineSource?: string;
   viewport?: {width: number; height: number};
 }): Promise<CliE2E> {
   const reviewDir = opts.reviewDir ?? uniqueDir('vr-e2e-cli-review');
   fs.mkdirSync(reviewDir, {recursive: true});
-  if (opts.timelineSource) {
-    fs.copyFileSync(opts.timelineSource, path.join(reviewDir, 'timeline.json'));
-  }
 
   const child = spawn(
     process.execPath,
@@ -152,7 +149,6 @@ export async function openE2EProject(opts: {
       '0',
       '--review-dir',
       reviewDir,
-      ...(opts.timelineSource ? ['--timeline', path.join(reviewDir, 'timeline.json')] : []),
     ],
     {stdio: ['ignore', 'pipe', 'pipe']},
   );
@@ -199,6 +195,8 @@ export async function openE2EProject(opts: {
     viewport: opts.viewport ?? {width: 1440, height: 900},
   });
   const page = await context.newPage();
+  // 红测基线：缺失的 data-testid 应在 5s 内给出可读失败，而不是 30s 空转。
+  page.setDefaultTimeout(5000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(`pageerror: ${String(e).slice(0, 300)}`));
   page.on('console', (m) => {
@@ -207,13 +205,17 @@ export async function openE2EProject(opts: {
   await page.goto(`${url}/`, {waitUntil: 'load', timeout: 60000});
   await page.waitForSelector('[data-testid=composition-select]', {timeout: 30000});
   await page.waitForSelector('[data-composition-width]', {timeout: 30000});
-  // 等时间轴绑定完成（PUT /api/compositions 回来前 banner 显示 pending）
-  await page
-    .waitForFunction(
-      () => !document.querySelector('[data-testid=timeline-banner]')?.textContent?.includes('校验中'),
-      {timeout: 30000},
-    )
-    .catch(() => {});
+  // 等序列扫描结束（扫描遮罩只在扫描期间存在：先给 1.5s 出现窗口，再等它消失）。
+  const scanning = await page
+    .waitForSelector('[data-testid=sequence-scan]', {timeout: 1500})
+    .then(() => true)
+    .catch(() => false);
+  if (scanning) {
+    await page.waitForSelector('[data-testid=sequence-scan]', {
+      state: 'detached',
+      timeout: 30000,
+    });
+  }
 
   const stage = async () => {
     const box = await page.locator('[data-composition-width]').boundingBox();

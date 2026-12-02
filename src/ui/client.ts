@@ -14,28 +14,20 @@ import type {
   MetaResponse,
 } from '../shared/types.ts';
 import type {JsxManifest} from '../shared/jsx-manifest.ts';
-import type {Timeline} from '../shared/frame-anchor.ts';
 
-export type TimelineSource = 'file' | 'none' | 'invalid';
-export type TimelineBinding = 'pending' | 'ok' | 'partial' | 'error';
-
-export type TimelineWarning = {
+export type MetaWarning = {
   code: string;
   compositionId: string | null;
   message?: string;
 };
 
+/** `/api/meta` 载荷：v0.4.0 起不再含任何 timeline 字段（裁决 U7）。 */
 export type MetaPayload = MetaResponse & {
-  timelines: Record<string, Timeline | null>;
-  timelineSource: Record<string, TimelineSource>;
-  timelineErrors: Record<string, string[]>;
-  warnings: TimelineWarning[];
-  timelineBinding: TimelineBinding;
+  warnings: MetaWarning[];
 };
 
 export type HealthPayload = {
   ok: boolean;
-  timeline: {structural: 'ok' | 'error'; binding: TimelineBinding};
 };
 
 export class ApiError extends Error {
@@ -192,14 +184,7 @@ export function getHandoffMarkdown(): Promise<string> {
 
 export function registerCompositions(
   compositions: CompositionInfo[],
-): Promise<{
-  ok: boolean;
-  timelines: Record<string, Timeline | null>;
-  timelineSource: Record<string, TimelineSource>;
-  timelineErrors: Record<string, string[]>;
-  warnings: TimelineWarning[];
-  timelineBinding: TimelineBinding;
-}> {
+): Promise<{ok: boolean; warnings: MetaWarning[]}> {
   return request('/api/compositions', {
     method: 'PUT',
     body: JSON.stringify(compositions),

@@ -17,7 +17,6 @@ import {userHome} from '../support/fixtures.ts';
 
 const REPO = path.resolve(import.meta.dirname, '../..');
 const EXAMPLE = path.join(REPO, 'examples/review-animation');
-const TIMELINE_SRC = path.join(EXAMPLE, 'timeline.json');
 
 /** 示例总帧数（A1 90 + A2 300）。 */
 const TOTAL = 390;
@@ -38,7 +37,6 @@ before(async () => {
   fs.mkdirSync(path.join(userHome(), 'tmp'), {recursive: true});
   e = await openE2EProject({
     projectDir: EXAMPLE,
-    timelineSource: TIMELINE_SRC,
     viewport: {width: 1440, height: 900},
   });
   // 所有 window.confirm 一律接受（真实点击仍由用例驱动）。
@@ -222,12 +220,13 @@ test('L08-01 真实 CLI 打开示例：回环地址、两幕可跳转、/api/hea
   await gotoFrame(ACT2_FRAME);
   assert.equal(await currentFrame(e), ACT2_FRAME);
 
-  const shots = await e.page.$$eval('.timeline__shot', (nodes) =>
-    nodes.map((n) => n.getAttribute('title') ?? ''),
+  // R11-SEQ-03：旧镜头色带退役，改为原生序列块（键后缀匹配隐式 `<AbsoluteFill>` 父链）。
+  const blocks = await e.page.$$eval('[data-testid=timeline-sequence]', (nodes) =>
+    nodes.map((n) => n.getAttribute('data-sequence-key') ?? ''),
   );
-  assert.equal(shots.length, 2);
-  assert.match(shots[0], /A1/);
-  assert.match(shots[1], /A2/);
+  assert.ok(blocks.some((k) => k.endsWith('Act1-深海浮游#0')), `缺第一幕序列块：${JSON.stringify(blocks)}`);
+  assert.ok(blocks.some((k) => k.endsWith('Act2-机械剖面#0')), `缺第二幕序列块：${JSON.stringify(blocks)}`);
+  assert.equal(await e.page.locator('.timeline__shot').count(), 0, '旧镜头色带应已退役');
 
   assert.notEqual(path.resolve(e.reviewDir), path.resolve(path.join(EXAMPLE, 'review')));
 });
@@ -241,7 +240,7 @@ test('L08-02 第一幕：建意见 → 交接 → 标已修 → 验证通过 →
 
   const created = diskNote('第一幕 交接后冻结');
   assert.equal(created.status, 'open');
-  assert.equal(created.frameAnchor.shotId, 'A1');
+  assert.match(created.frameAnchor.shotId, /^seq:.*Act1-深海浮游#0$/);
   assert.equal(created.frameAnchor.absoluteFrame, ACT1_FRAME);
   const anchorBefore = JSON.stringify(created.frameAnchor);
 
@@ -375,8 +374,8 @@ test('L08-05 已验证意见复发：新 ID 关联原 ID，待办只含新问题
   assert.ok(!todo.notes.some((n: any) => n.id === original.id), '已验证原意见仍在待办');
 
   const disk = readNotes(e.reviewDir);
-  const act1 = disk.filter((n) => n.frameAnchor.shotId === 'A1');
-  const act2 = disk.filter((n) => n.frameAnchor.shotId === 'A2');
+  const act1 = disk.filter((n) => /^seq:.*Act1-深海浮游#0$/.test(n.frameAnchor.shotId));
+  const act2 = disk.filter((n) => /^seq:.*Act2-机械剖面#0$/.test(n.frameAnchor.shotId));
   assert.ok(act1.length > 0 && act2.length > 0);
   assert.ok(act1.every((n) => n.frameAnchor.absoluteFrame < ACT2_START));
   assert.ok(act2.every((n) => n.frameAnchor.absoluteFrame >= ACT2_START));

@@ -21,8 +21,6 @@ export type ProjectContext = {
   feedbackJson: string;
   feedbackMd: string;
   cropsDir: string;
-  /** 时间轴 JSON 路径；文件不存在时为空闲状态，不报错。 */
-  timelineJson: string;
   /** 服务实例租约锁。 */
   serverLock: string;
   /** 每次写入的互斥锁。 */
@@ -34,8 +32,6 @@ export type ResolveOptions = {
   entry?: string;
   /** review 输出目录（--review-dir）。 */
   reviewDir?: string;
-  /** 时间轴文件（--timeline）。 */
-  timeline?: string;
   /** 环境变量来源，缺省 process.env。 */
   env?: NodeJS.ProcessEnv;
 };
@@ -94,10 +90,6 @@ export function resolveProject(input: string, options: ResolveOptions = {}): Pro
   };
   assertContainedOutputFiles(reviewDir, Object.values(paths));
 
-  const timelineJson = options.timeline
-    ? path.resolve(options.timeline)
-    : path.join(reviewDir, 'timeline.json');
-
   return {
     dir,
     name,
@@ -107,7 +99,6 @@ export function resolveProject(input: string, options: ResolveOptions = {}): Pro
     feedbackJson: paths.feedbackJson,
     feedbackMd: paths.feedbackMd,
     cropsDir: path.join(reviewDir, 'crops'),
-    timelineJson,
     serverLock: paths.serverLock,
     writeLock: paths.writeLock,
   };

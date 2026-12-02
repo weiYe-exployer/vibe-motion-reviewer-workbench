@@ -160,7 +160,9 @@ test('D-05 先选历史意见，再真实点选新元素：新意见指向新元
   );
 });
 
-test('D-03 历史意见帧已失效：不自动跳到另一幕，给出失效提示', async () => {
+test('D-03 旧锚点历史意见：可读可选中，不因无序列被判失效（零迁移）', async () => {
+  // 时间轴退役后（R11-SEQ-05），`A1` / `A2` 这类历史镜头名不可能出现在原生序列树里。
+  // 按设计 §5.2，旧锚点**只读展示**，不参与序列校验、不标需复核。
   await reload(e);
   await e.page.click('[data-testid=note-tab-history]');
   await e.page.waitForTimeout(200);
@@ -171,12 +173,14 @@ test('D-03 历史意见帧已失效：不自动跳到另一幕，给出失效提
   await item.first().click();
   await e.page.waitForTimeout(400);
 
-  const frame = await currentFrame(e);
-  assert.notEqual(frame, 150, '帧锚失效时不得自动跳到另一幕的帧');
-  assert.ok(
-    (await hasInvalidationNotice(item.first())) ||
-      /帧锚失效|原帧已失效|已不在原镜头/.test((await e.page.textContent('[data-testid=notes-panel]')) ?? ''),
-    '帧锚失效时应给出提示',
+  const text = (await item.first().textContent()) ?? '';
+  assert.match(text, /帧 150/, '旧锚点的绝对帧必须保留展示');
+  assert.match(text, /A1/, '旧锚点的原 shotId 必须保留展示');
+  assert.doesNotMatch(text, /需人工复核|帧锚失效/, '旧锚点不得因无序列被误判失效');
+  assert.equal(
+    await hasInvalidationNotice(item.first()),
+    false,
+    '旧锚点不应给出「定位失效」提示',
   );
 });
 

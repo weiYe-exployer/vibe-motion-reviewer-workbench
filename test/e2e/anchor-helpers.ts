@@ -26,24 +26,11 @@ export const COMP = {
   durationInFrames: 180,
 };
 
-/** 镜头表：A1 覆盖 [0,60)，A2 覆盖 [60,180)。用于构造「原帧越出原镜头、落到另一幕」。 */
-export const TIMELINE = {
-  version: 1,
-  compositions: {
-    [COMP.id]: {
-      version: 1,
-      fps: COMP.fps,
-      shots: [
-        {shotId: 'A1', start: 0, durationInFrames: 60, actId: 1},
-        {shotId: 'A2', start: 60, durationInFrames: 120, actId: 2},
-      ],
-      acts: [
-        {actId: 1, start: 0, durationInFrames: 60},
-        {actId: 2, start: 60, durationInFrames: 120},
-      ],
-    },
-  },
-};
+/**
+ * 原生序列结构键（v0.4.0）：夹具没有 `<Sequence>`，因此所有锚点都是合成级哨兵。
+ * 旧锚点（`A1` / `A2`）作为历史数据保留，用于验证「旧锚点不因无序列被误判」。
+ */
+export const COMPOSITION_SENTINEL = COMP.id;
 
 /** 夹具里各元素的合成坐标（与 src/index.tsx 一致）。 */
 export const AT = {
@@ -79,7 +66,6 @@ export async function openAnchorE2E(
 ): Promise<AnchorE2E> {
   const reviewDir = opts.reviewDir ?? freshReviewDir(name);
   fs.mkdirSync(reviewDir, {recursive: true});
-  fs.writeFileSync(path.join(reviewDir, 'timeline.json'), JSON.stringify(TIMELINE));
   if (opts.notes) writeNotes(reviewDir, opts.notes);
 
   const projectDir = opts.projectDir ?? FIXTURE;
@@ -94,6 +80,8 @@ export async function openAnchorE2E(
     origin: new URL(server.url).origin,
   });
   const page = await context.newPage();
+  // 红测基线：缺失的 data-testid 应在 5s 内给出可读失败，而不是 30s 空转。
+  page.setDefaultTimeout(5000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(`pageerror: ${String(e).slice(0, 300)}`));
   page.on('console', (m) => {
@@ -123,11 +111,15 @@ export async function closeAnchorE2E(e: AnchorE2E): Promise<void> {
 export async function waitReady(page: Page): Promise<void> {
   await page.waitForSelector('[data-testid=composition-select]', {timeout: 30000});
   await page.waitForSelector('[data-composition-width]', {timeout: 30000});
-  await page.waitForFunction(
-    () => !document.querySelector('[data-testid=timeline-banner]')?.textContent?.includes('校验中'),
-    {timeout: 30000},
-  );
   await page.waitForSelector('[data-testid=notes-panel]', {timeout: 30000});
+  // 序列扫描遮罩只在扫描期间存在：先给 1.5s 出现窗口，再等它消失。
+  const scanning = await page
+    .waitForSelector('[data-testid=sequence-scan]', {timeout: 1500})
+    .then(() => true)
+    .catch(() => false);
+  if (scanning) {
+    await page.waitForSelector('[data-testid=sequence-scan]', {state: 'detached', timeout: 30000});
+  }
 }
 
 /** 重新加载并等待工作台就绪（合成元数据注册、时间轴绑定）。 */
