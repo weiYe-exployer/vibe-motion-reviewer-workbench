@@ -11,7 +11,7 @@
       "name": "vibe-review",
       "source": "./",
       "description": "Launch the local Remotion review workbench, read frame-accurate JSX-anchored feedback, and submit completion receipts.",
-      "version": "0.4.1"
+      "version": "0.4.2"
     }
   ]
 }

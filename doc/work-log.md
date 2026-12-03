@@ -2,8 +2,8 @@
 
 | 项目 | 当前记录 |
 | --- | --- |
-| 更新时间 | 2026-12-02 |
-| 版本 | 软件包 `0.4.0`（`package.json` 与 `package-lock.json` 根版本已同步），需求基线 v1 + `v0.2.0` + `v0.3.0` + `v0.4.0` 增量 |
+| 更新时间 | 2026-12-03 |
+| 版本 | 软件包 `0.4.2`（`package.json` 与 `package-lock.json` 根版本已同步），需求基线 v1 + `v0.2.0` + `v0.3.0` + `v0.4.0` 增量 |
 | 开发阶段 | `v0.4.0` 已通过独立全量验收并在 `dev` 封板。 |
 | 交付内容 | 本地审阅 CLI、浏览器工作台、两幕 Remotion 示例、自动化测试和项目文档。 |
 | 发布情况 | `v0.4.0` 封板记录见下。软件包设为私有；项目已采用 MIT 协议并补齐开源社区文档（LICENSE、双语文档、CHANGELOG、SECURITY、CODE_OF_CONDUCT、Issue/PR 模板）。 |
@@ -31,6 +31,10 @@ R1–R8 沿用[需求规格](REQUIREMENTS.md)中的编号。**已实现**表示�
 
 ## 验收与交付记录
 
+- **多音轨播放与时间轴全栈拖拽修复（2026-12-03）**：
+  - 将 `Stage.tsx` 中 `<Player numberOfSharedAudioTags>` 由 `24` 调整为 `0`（禁用固定数量共享 `<audio>` 池上限），并补充可读的 `errorFallback`，解决同帧挂载 >24 条 `<Audio>` 的合成崩溃黑屏（仅显示默认 `⚠️`）问题；新增仓库内夹具 [many-audio](../test/fixtures/many-audio/src/index.tsx) 与 E2E 回归 [audio-pool.test.ts](../test/e2e/audio-pool.test.ts)。
+  - 将 `Timeline.tsx` 的自由拖拽扩展到整条时间轴栈（`.timeline__stack`、序列行空白与序列块）：序列块按下不动保持原「单点跳块起点」语义，水平拖动超过 4px 阈值后切入自由拖拽并抑制随后的合成 `click`，避免松手回弹；新增序列块水平拖拽回归于 [timeline.test.ts](../test/e2e/timeline.test.ts)。
+  - 验证：`npm run typecheck`、`npm run build` 退出码 0；全量 `TMPDIR="$HOME/tmp" npm test` 657 / 657 通过、0 失败、0 跳过。
 - **v1 核心链路**已覆盖 CLI 启动、播放、标注和持久化。仓库内的[两幕示例](../examples/review-animation/README.md)可用于手工复现，也纳入端到端测试。
 - **精确 JSX 标注**已覆盖同一定义的实例区分、落盘后重载、兼容旧标注，以及源码变化后的复核提示。
 - **台账式意见管理（R6-LEDGER）**：首轮独立版本回归与最终独立 QA 均为 416 项通过、0 失败、0 跳过；typecheck 与 build 通过，其中包含 `expectedRevision` 显式 `null` 等值域边界。并发与原子性边界（乐观并发、替代两条记录一次提交、写失败原状态保留）已收口。复跑方法见[测试指南](../test/README.md)。

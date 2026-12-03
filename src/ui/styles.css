@@ -1050,6 +1050,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  touch-action: none;
+  user-select: none;
+  cursor: pointer;
 }
 
 /* 3 行序列轨 + 自由拖拽轨：10 + 2 + 10 + 2 + 8 + 2 + 12 = 46（设计 §4.4 上限）。 */

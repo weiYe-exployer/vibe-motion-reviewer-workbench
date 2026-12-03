@@ -1,6 +1,6 @@
 {
   "name": "vibe-motion-reviewer-workbench",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "type": "module",
   "description": "Local visual review workbench for Remotion animations — pin feedback to exact frames, native sequences, element instances, and JSX source locations for AI coding agents.",
   "license": "MIT",

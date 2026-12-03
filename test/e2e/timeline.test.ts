@@ -322,6 +322,46 @@ test('时间轴：序列块 pointerdown 不触发自由拖拽（按下不动）'
   );
 });
 
+test('时间轴：序列块上水平拖动可自由跳帧且不回弹到块起点，单点仍跳块起点', async () => {
+  const block = firstSequenceBlock();
+  await block.waitFor({state: 'visible', timeout: 5000});
+  await clickRatio(0.1);
+
+  const trackBox = await e.page.locator('[data-testid=timeline-track]').boundingBox();
+  const blockBox = await block.boundingBox();
+  assert.ok(trackBox && blockBox, '轨道或序列块不可见');
+
+  // 在序列块上按下并水平拖动到轨道 70% 处松开，播放头应停在 ~70%，不得被 onClick 拉回块起点（0）。
+  const startX = blockBox.x + Math.min(blockBox.width * 0.2, 40);
+  const y = blockBox.y + blockBox.height / 2;
+  const endX = trackBox.x + trackBox.width * 0.7;
+  await e.page.mouse.move(startX, y);
+  await e.page.mouse.down();
+  await e.page.mouse.move(endX, y, {steps: 10});
+  await e.page.mouse.up();
+  await e.page.waitForTimeout(350);
+
+  const dragged = await currentFrame(e);
+  const expected = Math.round(0.7 * (TOTAL - 1));
+  assert.ok(
+    Math.abs(dragged - expected) <= 5,
+    `在序列块上拖到 70%（约 ${expected} 帧），实际停在 ${dragged}`,
+  );
+
+  // 随后普通点击同一序列块，仍应跳回块起点。
+  await block.click();
+  await e.page.waitForTimeout(350);
+  const clicked = await currentFrame(e);
+  const absFrom = Number(
+    (await block.getAttribute('style'))?.match(/left:\s*([\d.]+)%/)?.[1] ?? 0,
+  );
+  const blockStart = Math.round((absFrom / 100) * (TOTAL - 1));
+  assert.ok(
+    Math.abs(clicked - blockStart) <= 2,
+    `拖动后再单点序列块应跳回块起点（约 ${blockStart} 帧），实际 ${clicked}`,
+  );
+});
+
 test('时间轴：播放头跨全部序列行', async () => {
   const head = await e.page.locator('.timeline__head').boundingBox();
   const stack = await e.page.locator('.timeline__stack').boundingBox();

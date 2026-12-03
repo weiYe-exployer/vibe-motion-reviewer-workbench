@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Nothing yet.
 
+## [0.4.2] - 2026-12-03
+
+### Fixed
+
+- Disabled `@remotion/player`'s fixed 24-tag shared audio pool (`numberOfSharedAudioTags={0}`) and added a readable `errorFallback` in `Stage.tsx`, fixing crashes/black screens on compositions that mount more than 24 simultaneous `<Audio>` tags.
+- Enabled free horizontal drag scrubbing across the entire bottom timeline stack (`.timeline__stack`, sequence rows, and sequence blocks) in `Timeline.tsx` with a 4px drag threshold on sequence blocks so single clicks still jump to the block start without snapping back after drags.
+- Added regression tests covering >24 simultaneous `<Audio>` tracks (`test/e2e/audio-pool.test.ts` + `test/fixtures/many-audio`) and horizontal dragging across sequence blocks (`test/e2e/timeline.test.ts`).
+
 ## [0.4.1] - 2026-12-03
 
 ### Changed

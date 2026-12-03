@@ -38,6 +38,9 @@ export const Timeline: React.FC<Props> = ({
   const trackRef = React.useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = React.useState(false);
   const draggingRef = React.useRef(false);
+  const suppressNextClickRef = React.useRef(false);
+
+  const DRAG_THRESHOLD_PX = 4;
 
   const total = composition.durationInFrames;
   const pct = total > 0 ? (frame / total) * 100 : 0;
@@ -58,6 +61,9 @@ export const Timeline: React.FC<Props> = ({
    *
    * pointerdown 时同步置 ref 并**立刻**挂 window 监听，pointerup 时同步摘掉，
    * 避免「按下与松开在同一 tick」时漏掉 up、时间轴永久停在拖拽中。
+   *
+   * `deferThreshold = true` 用于序列块：按下不动不立即跳帧（保留单点跳块起点语义），
+   * 水平拖动超过阈值后才切入自由拖拽并抑制随后的合成 click。
    */
   const detachWindowListeners = React.useRef<(() => void) | null>(null);
 
@@ -69,17 +75,35 @@ export const Timeline: React.FC<Props> = ({
   }, []);
 
   const startDrag = React.useCallback(
-    (clientX: number) => {
+    (startX: number, options?: {deferThreshold?: boolean}) => {
       if (draggingRef.current) return;
+      const deferThreshold = options?.deferThreshold ?? false;
+      suppressNextClickRef.current = false;
       draggingRef.current = true;
-      setDragging(true);
-      seekFromEvent(clientX);
+      let engaged = !deferThreshold;
+      if (engaged) {
+        setDragging(true);
+        seekFromEvent(startX);
+      }
 
       const onMove = (e: PointerEvent) => {
         if (!draggingRef.current) return;
+        if (!engaged) {
+          if (Math.abs(e.clientX - startX) < DRAG_THRESHOLD_PX) return;
+          engaged = true;
+          setDragging(true);
+        }
         seekFromEvent(e.clientX);
       };
-      const onUp = () => endDrag();
+      const onUp = () => {
+        if (deferThreshold && engaged) {
+          suppressNextClickRef.current = true;
+          setTimeout(() => {
+            suppressNextClickRef.current = false;
+          }, 0);
+        }
+        endDrag();
+      };
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
@@ -113,7 +137,15 @@ export const Timeline: React.FC<Props> = ({
 
   return (
     <div className="timeline">
-      <div className="timeline__stack">
+      <div
+        className="timeline__stack"
+        onPointerDown={(e) => {
+          // 序列行空白处与自由轨都支持立即按下拖拽；序列块与刻度会自行 stopPropagation。
+          if (e.button !== 0) return;
+          e.preventDefault();
+          startDrag(e.clientX);
+        }}
+      >
         {rows.map((row) => (
           <div
             key={row.depth}
@@ -154,8 +186,18 @@ export const Timeline: React.FC<Props> = ({
                   data-current={isCurrent ? 'true' : 'false'}
                   style={{...style, ...slotStyle}}
                   title={`${node.name} · ${node.absFrom}–${node.absFrom + node.absDuration - 1}`}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => onSeek(node.absFrom)}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    if (e.button !== 0) return;
+                    startDrag(e.clientX, {deferThreshold: true});
+                  }}
+                  onClick={() => {
+                    if (suppressNextClickRef.current) {
+                      suppressNextClickRef.current = false;
+                      return;
+                    }
+                    onSeek(node.absFrom);
+                  }}
                 >
                   {wide ? node.name : ''}
                 </button>
@@ -170,6 +212,7 @@ export const Timeline: React.FC<Props> = ({
           data-testid="timeline-track"
           onPointerDown={(e) => {
             // 序列块与刻度自己的 pointerdown 已 stopPropagation，不会走到这里。
+            e.stopPropagation();
             if (e.button !== 0) return;
             e.preventDefault();
             startDrag(e.clientX);
