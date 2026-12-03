@@ -53,17 +53,23 @@
 
 不需要克隆本仓库、也不需要手动编译，按你的使用习惯任选一种方式即可开始：
 
-### 方式一：装进 AI Agent 对话使用（最推荐）
+### 方式一：让 AI Agent 一键安装并使用（最推荐，和 Remotion Skills 一样简单）
 
-只需安装一次仓库内置的 [`vibe-review`](skills/vibe-review/SKILL.md) Skill，之后全程在对话里就能完成「启动审阅 → 点选提意见 → AI 精准改代码 → 自动回执关闭」。
+在任意 Remotion 工程里，直接把本仓库链接发给 **Codex、Claude Code、Cursor 或 Antigravity** 并说一句：
 
-**通用 Agent Skills 安装（支持 Claude Code、Codex、Cursor、Antigravity 等）：**
+> **“按 `https://github.com/weiYe-exployer/vibe-motion-reviewer-workbench` 在当前项目安装审阅工作台和技能”**
+
+也可以自己执行这两条安装命令：
 
 ```sh
-npx skills add weiYe-exployer/vibe-motion-reviewer-workbench
+# 1. 在当前 Remotion 项目安装工作台开发依赖（自动复用项目已有的 Remotion 4.x，不重复下载）
+npm install -D vibe-motion-reviewer-workbench
+
+# 2. 全局安装 Agent 技能（跨项目共用，不污染当前项目的 git status）
+npx skills add weiYe-exployer/vibe-motion-reviewer-workbench -g
 ```
 
-**Claude Code 插件市场安装：**
+**Claude Code 插件市场安装（第 2 步的替代方式）：**
 
 ```text
 /plugin marketplace add weiYe-exployer/vibe-motion-reviewer-workbench
@@ -71,7 +77,7 @@ npx skills add weiYe-exployer/vibe-motion-reviewer-workbench
 ```
 
 **日常使用三步闭环（在任意 Remotion 工程里）：**
-1. 对 AI 说：**“帮我打开审阅工作台，我要审一下这个动画”** → AI 自动在后台运行 `npx -y vibe-motion-reviewer-workbench .` 并把本地链接发给你；
+1. 对 AI 说：**“帮我打开审阅工作台，我要审一下这个动画”** → AI 自动运行 `npx vibe-review <项目目录>`（直接命中本地 `node_modules/.bin/vibe-review`，秒启动、不重复下 Remotion 依赖）并把本地链接发给你；
 2. 打开浏览器，通过左侧原生序列树或底部时间轴跳到目标镜头，按 `E`（或点「点选」），直接点击画面上的问题元素，写下修改意见并保存；
 3. 回到对话框对 AI 说：**“读取待修复的审阅意见并按要求修改代码”** → AI 自动读取精确到帧号、元素实例和 JSX `文件:行:列` 的意见，改完源码并自检后，自动调用回执接口把意见置为「已修改」。
 

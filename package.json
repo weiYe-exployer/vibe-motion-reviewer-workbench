@@ -1,6 +1,6 @@
 {
   "name": "vibe-motion-reviewer-workbench",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "module",
   "description": "Local visual review workbench for Remotion animations — pin feedback to exact frames, native sequences, element instances, and JSX source locations for AI coding agents.",
   "license": "MIT",
@@ -35,6 +35,10 @@
     "test:e2e": "node --test \"test/e2e/*.test.ts\"",
     "prepack": "npm run build"
   },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
   "files": [
     "bin",
     "dist",
@@ -47,13 +51,13 @@
   },
   "dependencies": {
     "@babel/parser": "7.24.1",
-    "@remotion/bundler": "4.0.544",
-    "@remotion/player": "4.0.544",
-    "@remotion/renderer": "4.0.544",
+    "@remotion/bundler": "^4.0.0",
+    "@remotion/player": "^4.0.0",
+    "@remotion/renderer": "^4.0.0",
     "esbuild": "0.28.1",
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "remotion": "4.0.544"
+    "react": "^18.0.0 || ^19.0.0",
+    "react-dom": "^18.0.0 || ^19.0.0",
+    "remotion": "^4.0.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

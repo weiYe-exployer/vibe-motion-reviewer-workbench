@@ -53,17 +53,23 @@ The AI has to guess **which exact frame**, **which SVG/HTML instance**, and **wh
 
 No need to clone this repository or build anything manually — pick whichever workflow fits you best:
 
-### Option 1: Use Inside Your AI Agent (Recommended)
+### Option 1: Let Your AI Agent Install & Run It (Recommended — Just Like Remotion Skills)
 
-Install the bundled [`vibe-review`](skills/vibe-review/SKILL.md) skill once, then drive the entire review-and-fix loop in natural language.
+In any Remotion project, simply paste this repository URL to **Claude Code, Codex, Cursor, or Antigravity** and say:
 
-**Universal Agent Skills (Claude Code, Codex, Cursor, Antigravity, etc.):**
+> **"Follow `https://github.com/weiYe-exployer/vibe-motion-reviewer-workbench` to install the review workbench and the `vibe-review` skill in this project."**
+
+Or run the two setup commands yourself:
 
 ```sh
-npx skills add weiYe-exployer/vibe-motion-reviewer-workbench
+# 1. Install the workbench in your Remotion project (reuses your project's existing Remotion 4.x)
+npm install -D vibe-motion-reviewer-workbench
+
+# 2. Install the Agent Skill globally (works across projects without polluting git status)
+npx skills add weiYe-exployer/vibe-motion-reviewer-workbench -g
 ```
 
-**Claude Code Plugin Marketplace:**
+**Claude Code Plugin Marketplace (alternative for step 2):**
 
 ```text
 /plugin marketplace add weiYe-exployer/vibe-motion-reviewer-workbench
@@ -71,7 +77,7 @@ npx skills add weiYe-exployer/vibe-motion-reviewer-workbench
 ```
 
 **Daily loop in any Remotion project:**
-1. Ask your agent: *"Open the review workbench for this Remotion project."* — the agent launches `npx -y vibe-motion-reviewer-workbench .` and gives you the local URL.
+1. Ask your agent: *"Open the review workbench for this Remotion project."* — the agent runs `npx vibe-review <project-dir>` (hitting your local `node_modules/.bin/vibe-review` immediately, with no duplicate Remotion download) and gives you the local URL.
 2. Open the URL in your browser, scrub or jump to any `<Sequence>`, press `E` (or click **Pick**), click the element you want tweaked, write your note, and save.
 3. Tell your agent: *"Read the pending review notes and fix them."* — the agent reads the exact frame, element instance, and JSX `file:line:column`, edits your Remotion code, verifies the build, and posts a completion receipt so the note flips to **fixed** in the workbench.
 
