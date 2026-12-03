@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Nothing yet.
 
+## [0.4.1] - 2026-12-03
+
+### Changed
+
+- Relaxed `remotion`, `@remotion/*` (`^4.0.0`), and `react` / `react-dom` (`^18.0.0 || ^19.0.0`) dependency ranges in `package.json` so installing `vibe-motion-reviewer-workbench` as a `devDependency` in any Remotion 4.x project automatically deduplicates and reuses the project's existing `node_modules/remotion`.
+- Added `publishConfig` targeting the official npm registry and `.npmignore` so npmjs.com displays the English `README.md` with working GitHub Raw preview media.
+- Updated `skills/vibe-review/SKILL.md`, `README.md`, and `README.zh-CN.md` with one-sentence AI Agent installation instructions (project `devDependency` + global `-g` skill install, matching the Remotion Skills workflow).
+
 ## [0.4.0] - 2026-12-02
 
 Reuse Remotion's native sequence tree and playback controls.
