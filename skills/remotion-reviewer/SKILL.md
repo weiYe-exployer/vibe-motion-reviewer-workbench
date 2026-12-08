@@ -1,5 +1,5 @@
 ---
-name: vibe-review
+name: remotion-reviewer
 description: >-
   Launch and interact with vibe-motion-reviewer-workbench to visually review
   Remotion animations, pick HTML/SVG elements to pin feedback to exact frames
@@ -10,7 +10,7 @@ description: >-
   按审阅反馈修改 Remotion 动画).
 ---
 
-# Vibe Review — Remotion Visual Review & AI Handoff Workflow
+# Remotion Reviewer — Visual Review & AI Handoff Workflow
 
 `vibe-motion-reviewer-workbench` is a local, read-only review workbench for Remotion projects. It turns visual review into machine-precise targets (**exact frame + native Remotion sequence + element instance + JSX `file:line:column`**) so you can fix animations without guessing.
 

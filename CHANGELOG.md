@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Nothing yet.
 
+## [0.4.4] - 2026-12-08
+
+### Changed
+
+- Renamed the Agent Skill and Claude Code plugin from `vibe-review` to `remotion-reviewer` (`skills/remotion-reviewer/SKILL.md`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `README.md`, and `README.zh-CN.md`). The CLI binary name remains `vibe-review`.
+
 ## [0.4.3] - 2026-12-08
 
 ### Added

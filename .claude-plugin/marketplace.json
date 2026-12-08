@@ -8,10 +8,10 @@
   },
   "plugins": [
     {
-      "name": "vibe-review",
+      "name": "remotion-reviewer",
       "source": "./",
       "description": "Launch the local Remotion review workbench, read frame-accurate JSX-anchored feedback, and submit completion receipts.",
-      "version": "0.4.3"
+      "version": "0.4.4"
     }
   ]
 }

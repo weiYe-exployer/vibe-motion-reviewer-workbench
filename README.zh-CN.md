@@ -73,7 +73,7 @@ npx skills add weiYe-exployer/vibe-motion-reviewer-workbench -g
 
 ```text
 /plugin marketplace add weiYe-exployer/vibe-motion-reviewer-workbench
-/plugin install vibe-review
+/plugin install remotion-reviewer
 ```
 
 **日常使用三步闭环（在任意 Remotion 工程里）：**

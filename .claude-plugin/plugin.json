@@ -1,6 +1,6 @@
 {
-  "name": "vibe-review",
-  "version": "0.4.3",
+  "name": "remotion-reviewer",
+  "version": "0.4.4",
   "description": "Local Remotion visual review workbench — pin feedback to exact frames, native sequences, element instances, and JSX source locations for AI coding agents.",
   "author": {
     "name": "vibe-motion-reviewer-workbench contributors"
@@ -17,6 +17,6 @@
     "ai-agent"
   ],
   "skills": [
-    "./skills/vibe-review"
+    "./skills/remotion-reviewer"
   ]
 }
