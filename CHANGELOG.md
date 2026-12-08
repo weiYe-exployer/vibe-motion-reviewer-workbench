@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Nothing yet.
 
+## [0.4.3] - 2026-12-08
+
+### Added
+
+- Lazy rebuild on page refresh (`GET /` and `GET /index.html`): checks the project source hash on reload without a background file watcher, rebuilds and atomically swaps the active bundle, `jsx-manifest.json`, and `feedback.md` projection only when source files changed, and serves bundle assets with `Cache-Control: no-store`.
+- Rebuild failure fallback banner (`rebuild-error-banner`): if a refresh hits a compile/syntax error, the workbench keeps the last working preview intact and shows the error banner until the next clean refresh.
+- Added E2E regression suite `test/e2e/refresh-rebuild.test.ts` covering cache hits, live reload after source edits, syntax-error fallback, and automatic recovery.
+
 ## [0.4.2] - 2026-12-03
 
 ### Fixed

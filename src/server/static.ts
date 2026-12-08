@@ -72,11 +72,13 @@ export function sendFile(
   req: import('node:http').IncomingMessage,
   res: import('node:http').ServerResponse,
   file: string,
+  opts: {cacheControl?: string} = {},
 ): void {
   const stat = fs.statSync(file);
   const total = stat.size;
   const type = mimeOf(file);
   const range = req.headers.range;
+  const cacheControl = opts.cacheControl ?? 'no-cache';
 
   if (range) {
     const m = /^bytes=(\d*)-(\d*)$/.exec(range);
@@ -93,7 +95,7 @@ export function sendFile(
         'Content-Length': end - start + 1,
         'Content-Range': `bytes ${start}-${end}/${total}`,
         'Accept-Ranges': 'bytes',
-        'Cache-Control': 'no-cache',
+        'Cache-Control': cacheControl,
       });
       fs.createReadStream(file, {start, end}).pipe(res);
       return;
@@ -104,7 +106,7 @@ export function sendFile(
     'Content-Type': type,
     'Content-Length': total,
     'Accept-Ranges': 'bytes',
-    'Cache-Control': 'no-cache',
+    'Cache-Control': cacheControl,
   });
   fs.createReadStream(file).pipe(res);
 }

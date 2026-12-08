@@ -2,8 +2,8 @@
 
 | 项目 | 当前记录 |
 | --- | --- |
-| 更新时间 | 2026-12-03 |
-| 版本 | 软件包 `0.4.2`（`package.json` 与 `package-lock.json` 根版本已同步），需求基线 v1 + `v0.2.0` + `v0.3.0` + `v0.4.0` 增量 |
+| 更新时间 | 2026-12-08 |
+| 版本 | 软件包 `0.4.3`（`package.json` 与 `package-lock.json` 根版本已同步），需求基线 v1 + `v0.2.0` + `v0.3.0` + `v0.4.0` 增量 |
 | 开发阶段 | `v0.4.0` 已通过独立全量验收并在 `dev` 封板。 |
 | 交付内容 | 本地审阅 CLI、浏览器工作台、两幕 Remotion 示例、自动化测试和项目文档。 |
 | 发布情况 | `v0.4.0` 封板记录见下。软件包设为私有；项目已采用 MIT 协议并补齐开源社区文档（LICENSE、双语文档、CHANGELOG、SECURITY、CODE_OF_CONDUCT、Issue/PR 模板）。 |
@@ -31,6 +31,11 @@ R1–R8 沿用[需求规格](REQUIREMENTS.md)中的编号。**已实现**表示�
 
 ## 验收与交付记录
 
+- **刷新页面按需重建（2026-12-08）**：
+  - 在 `src/server/index.ts` 新增 `ensureFreshBundle()`：浏览器请求 `GET /` 或 `GET /index.html` 时按需比对 `bundleCacheDir(state.project)`（基于源文件 `mtimeMs`/`size` 的 `projectHash`）。源码未变直接零开销返回；源码变动时合并并发请求执行一次 `buildBundle()`，成功后原子切换 `bundleDir` 与 `jsxManifest` 并刷新 `feedback.md` 投影；构建失败时保留上次可用预览并挂 `rebuild-failed` warning。
+  - `src/server/static.ts` 为 `bundleDir` 静态产物返回 `Cache-Control: no-store`，防止浏览器刷新命中旧 `bundle.js`；`src/ui/App.tsx` 新增 `rebuild-error-banner` 展示重建失败原因，修复源码再次刷新后自动清除。
+  - 新增 E2E 回归 [refresh-rebuild.test.ts](../test/e2e/refresh-rebuild.test.ts)（覆盖未改命中缓存、改源码免重启刷新生效、语法错误保留旧预览并展示横幅、修复后自动恢复）。
+  - 验证：`npm run typecheck`、`npm run build` 退出码 0；全量 `TMPDIR="$HOME/tmp" npm test` 660 / 660 通过、0 失败、0 跳过。
 - **多音轨播放与时间轴全栈拖拽修复（2026-12-03）**：
   - 将 `Stage.tsx` 中 `<Player numberOfSharedAudioTags>` 由 `24` 调整为 `0`（禁用固定数量共享 `<audio>` 池上限），并补充可读的 `errorFallback`，解决同帧挂载 >24 条 `<Audio>` 的合成崩溃黑屏（仅显示默认 `⚠️`）问题；新增仓库内夹具 [many-audio](../test/fixtures/many-audio/src/index.tsx) 与 E2E 回归 [audio-pool.test.ts](../test/e2e/audio-pool.test.ts)。
   - 将 `Timeline.tsx` 的自由拖拽扩展到整条时间轴栈（`.timeline__stack`、序列行空白与序列块）：序列块按下不动保持原「单点跳块起点」语义，水平拖动超过 4px 阈值后切入自由拖拽并抑制随后的合成 `click`，避免松手回弹；新增序列块水平拖拽回归于 [timeline.test.ts](../test/e2e/timeline.test.ts)。

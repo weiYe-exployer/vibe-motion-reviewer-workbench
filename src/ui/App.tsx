@@ -544,6 +544,16 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
         </div>
       </header>
 
+      {(() => {
+        const rebuildErr = meta?.warnings.find((w) => w.code === 'rebuild-failed');
+        if (!rebuildErr) return null;
+        return (
+          <div className="banner banner--error" data-testid="rebuild-error-banner" role="status">
+            重新打包失败，当前展示上次可用预览：{rebuildErr.message ?? '请检查被审工程源码后刷新重试'}
+          </div>
+        );
+      })()}
+
       {rootError && (
         <div className="banner banner--error" data-testid="render-error-banner" role="status">
           被审工程有合成声明非法，已跳过其渲染：{rootError}
