@@ -9,7 +9,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import type {ProjectContext} from './project.ts';
 import {ensureReviewDirs, assertContainedOutputFiles} from './project.ts';
-import {buildBundle, JSX_MANIFEST_FILENAME} from './bundle.ts';
+import {buildBundle, bundleCacheDir, isCompleteBundle, JSX_MANIFEST_FILENAME} from './bundle.ts';
 import {readManifest} from './jsx-manifest.ts';
 import type {JsxManifest} from '../shared/jsx-manifest.ts';
 import {resolveAnchor} from '../shared/jsx-manifest.ts';
@@ -77,6 +77,8 @@ type State = {
   now: () => string;
   /** 构建期生成的 JSX 定义 manifest（可信来源；缺失时为 null）。 */
   jsxManifest: JsxManifest | null;
+  /** 正在进行的按需重建（合并并发刷新请求，避免重复打包）。 */
+  rebuilding: Promise<void> | null;
 };
 
 export async function startServer(
@@ -153,6 +155,7 @@ export async function startServer(
       serverLock,
       now: opts.now ?? (() => new Date().toISOString()),
       jsxManifest: readManifest(path.join(built.outDir, JSX_MANIFEST_FILENAME)),
+      rebuilding: null,
     };
 
     const server = http.createServer((req, res) => {
@@ -334,9 +337,13 @@ async function handleRequest(
     return;
   }
 
+  if (method === 'GET' && (urlPath === '/' || urlPath === '/index.html')) {
+    await ensureFreshBundle(state, log);
+  }
+
   const file = findFile([state.bundleDir], urlPath === '/' ? '/index.html' : urlPath);
   if (file) {
-    sendFile(req, res, file);
+    sendFile(req, res, file, {cacheControl: 'no-store'});
     return;
   }
 
@@ -732,6 +739,57 @@ class ApiError extends Error {
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+  }
+}
+
+/**
+ * 浏览器刷新入口（`GET /` 或 `GET /index.html`）时按需校验源码哈希：
+ * - 源码未变（目标缓存目录与当前 `state.bundleDir` 一致且完整）：零重建直接返回。
+ * - 源码已变：执行一次 `buildBundle`（合并并发请求），成功后原子切换 `bundleDir`
+ *   与 `jsxManifest` 并刷新 `feedback.md`；失败时保留上次可用预览并挂 `rebuild-failed` warning。
+ */
+async function ensureFreshBundle(state: State, log: (msg: string) => void): Promise<void> {
+  if (state.rebuilding) {
+    await state.rebuilding;
+    return;
+  }
+
+  const expectedDir = bundleCacheDir(state.project);
+  if (expectedDir === state.bundleDir && isCompleteBundle(state.bundleDir)) {
+    state.warnings = state.warnings.filter((w) => w.code !== 'rebuild-failed');
+    return;
+  }
+
+  const run = (async () => {
+    log('检测到源码变动，重新打包 …');
+    try {
+      const built = await buildBundle(state.project, {
+        onProgress: (p) => log(`打包 ${p}%`),
+      });
+      state.bundleDir = built.outDir;
+      state.jsxManifest = readManifest(path.join(built.outDir, JSX_MANIFEST_FILENAME));
+      state.warnings = state.warnings.filter((w) => w.code !== 'rebuild-failed');
+      await refreshProjection(state, log);
+      log(
+        built.cached
+          ? `命中缓存：${built.outDir}`
+          : `重新打包完成 ${built.elapsedMs}ms → ${built.outDir}`,
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      state.warnings = [
+        ...state.warnings.filter((w) => w.code !== 'rebuild-failed'),
+        {code: 'rebuild-failed', compositionId: null, message},
+      ];
+      log(`重新打包失败（保留上次可用预览）：${message}`);
+    }
+  })();
+
+  state.rebuilding = run;
+  try {
+    await run;
+  } finally {
+    if (state.rebuilding === run) state.rebuilding = null;
   }
 }
 

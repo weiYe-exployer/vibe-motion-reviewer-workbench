@@ -475,7 +475,13 @@ export const Stage: React.FC<Props> = ({
             compositionWidth={composition.width}
             compositionHeight={composition.height}
             fps={composition.fps}
-            numberOfSharedAudioTags={24}
+            // 0 = 不预挂载固定数量的共享 <audio> 池，避免含 >24 条并行音效/口播的合成触发 Remotion 上限崩溃
+            numberOfSharedAudioTags={0}
+            errorFallback={({error}) => (
+              <div className="stage__invalid" data-testid="stage-render-error">
+                合成渲染出错：{error.message}
+              </div>
+            )}
             controls={false}
             clickToPlay={false}
             doubleClickToFullscreen={false}

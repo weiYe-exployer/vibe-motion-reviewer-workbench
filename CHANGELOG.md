@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Nothing yet.
 
+## [0.4.4] - 2026-12-08
+
+### Changed
+
+- Renamed the Agent Skill and Claude Code plugin from `vibe-review` to `remotion-reviewer` (`skills/remotion-reviewer/SKILL.md`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `README.md`, and `README.zh-CN.md`). The CLI binary name remains `vibe-review`.
+
+## [0.4.3] - 2026-12-08
+
+### Added
+
+- Lazy rebuild on page refresh (`GET /` and `GET /index.html`): checks the project source hash on reload without a background file watcher, rebuilds and atomically swaps the active bundle, `jsx-manifest.json`, and `feedback.md` projection only when source files changed, and serves bundle assets with `Cache-Control: no-store`.
+- Rebuild failure fallback banner (`rebuild-error-banner`): if a refresh hits a compile/syntax error, the workbench keeps the last working preview intact and shows the error banner until the next clean refresh.
+- Added E2E regression suite `test/e2e/refresh-rebuild.test.ts` covering cache hits, live reload after source edits, syntax-error fallback, and automatic recovery.
+
+## [0.4.2] - 2026-12-03
+
+### Fixed
+
+- Disabled `@remotion/player`'s fixed 24-tag shared audio pool (`numberOfSharedAudioTags={0}`) and added a readable `errorFallback` in `Stage.tsx`, fixing crashes/black screens on compositions that mount more than 24 simultaneous `<Audio>` tags.
+- Enabled free horizontal drag scrubbing across the entire bottom timeline stack (`.timeline__stack`, sequence rows, and sequence blocks) in `Timeline.tsx` with a 4px drag threshold on sequence blocks so single clicks still jump to the block start without snapping back after drags.
+- Added regression tests covering >24 simultaneous `<Audio>` tracks (`test/e2e/audio-pool.test.ts` + `test/fixtures/many-audio`) and horizontal dragging across sequence blocks (`test/e2e/timeline.test.ts`).
+
 ## [0.4.1] - 2026-12-03
 
 ### Changed

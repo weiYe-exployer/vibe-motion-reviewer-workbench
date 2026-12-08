@@ -57,7 +57,7 @@ No need to clone this repository or build anything manually — pick whichever w
 
 In any Remotion project, simply paste this repository URL to **Claude Code, Codex, Cursor, or Antigravity** and say:
 
-> **"Follow `https://github.com/weiYe-exployer/vibe-motion-reviewer-workbench` to install the review workbench and the `vibe-review` skill in this project."**
+> **"Follow `https://github.com/weiYe-exployer/vibe-motion-reviewer-workbench` to install the review workbench and the `remotion-reviewer` skill in this project."**
 
 Or run the two setup commands yourself:
 
@@ -73,7 +73,7 @@ npx skills add weiYe-exployer/vibe-motion-reviewer-workbench -g
 
 ```text
 /plugin marketplace add weiYe-exployer/vibe-motion-reviewer-workbench
-/plugin install vibe-review
+/plugin install remotion-reviewer
 ```
 
 **Daily loop in any Remotion project:**
