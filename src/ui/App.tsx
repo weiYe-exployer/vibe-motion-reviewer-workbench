@@ -376,6 +376,7 @@ export const WorkbenchApp: React.FC<Props> = ({Root}) => {
   }, [compositionIdForRange]);
 
   const seekTo = React.useCallback((f: number) => {
+    stageHandle.current?.pauseAndSeek(f);
     setPlaying(false);
     setFrame(f);
   }, []);

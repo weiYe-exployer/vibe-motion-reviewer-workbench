@@ -28,6 +28,7 @@ export type PlaybackRange = {inFrame: number; outFrame: number} | null;
 export type StageHandle = {
   /** 舞台内容框的视口矩形；未挂载时返回 null。 */
   getStageRect: () => Rect | null;
+  pauseAndSeek: (frame: number) => void;
 };
 
 type Props = {
@@ -133,11 +134,6 @@ export const Stage: React.FC<Props> = ({
     return {left: rect.left, top: rect.top, width: rect.width, height: rect.height};
   }, []);
 
-  React.useEffect(() => {
-    if (!onStageReady) return;
-    onStageReady({getStageRect: stageRect});
-  }, [onStageReady, stageRect]);
-
   /**
    * 我们主动 seek 的目标帧；`null` 表示没有在途 seek。
    *
@@ -149,6 +145,20 @@ export const Stage: React.FC<Props> = ({
    * 才解除在途标记；播放开始时也清除，避免旧标记吞掉播放帧。
    */
   const pendingSeekRef = React.useRef<number | null>(null);
+
+  // 在点击处理函数中确立目标，不等 React 提交 playing/frame。
+  // 否则，点击后到 effect 执行前到达的旧播放帧会覆盖新目标。
+  const pauseAndSeek = React.useCallback((target: number) => {
+    const p = playerRef.current;
+    if (!p) return;
+    pendingSeekRef.current = target;
+    p.pause();
+    p.seekTo(target);
+  }, []);
+
+  React.useEffect(() => {
+    onStageReady?.({getStageRect: stageRect, pauseAndSeek});
+  }, [onStageReady, stageRect, pauseAndSeek]);
 
   // 外部 frame 变化 → seek（拖时间轴 / 快捷键 / 点刻度）。
   React.useEffect(() => {

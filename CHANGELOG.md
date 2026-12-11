@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Nothing yet.
 
+## [0.4.5] - 2026-12-11
+
+### Fixed
+
+- Clicking a sequence in the outline or timeline during playback now pauses at its exact start frame instead of letting a late playback update restore an older frame.
+
 ## [0.4.4] - 2026-12-08
 
 ### Changed
